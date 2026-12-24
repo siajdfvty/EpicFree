@@ -17,7 +17,7 @@ Android 小工具：自动领取 Epic Games Store 每周的免费游戏（「喜
 
 ## 下载
 
-- 安装包在 **[Releases](../../releases/latest)** 页面：下载 `Epic喜加一-v1.3.apk` 安装即可（Android 8.0+）。
+- 安装包在 **[Releases](../../releases/latest)** 页面：下载 `EpicFree-v1.3.apk` 安装即可（Android 8.0+）。
 - 当前版本：**v1.3**（versionCode 4），约 106 KB。
 - APK SHA-256：`ca176381f7efc367b6145ab41afdffafefa4c0aba7b301208376381d13870771`
 - APK 签名证书 SHA-256：`766b2f297f6adca9e2af5712f0ea1833f76bedf9956c3bd0f25a067cb7684885`（后续版本同证书覆盖升级）
