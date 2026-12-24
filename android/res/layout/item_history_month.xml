@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 历史限免列表的月份分组标题，如「2026年12月」 -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tvHistMonth"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingLeft="4dp"
+    android:paddingTop="10dp"
+    android:paddingRight="4dp"
+    android:paddingBottom="8dp"
+    android:text=""
+    android:textColor="@color/text"
+    android:textSize="15sp"
+    android:textStyle="bold" />

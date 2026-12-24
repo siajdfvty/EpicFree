@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 深色模式（系统开启深色模式时自动使用） -->
+<resources>
+    <color name="bg">#0F1115</color>
+    <color name="card">#171B24</color>
+    <color name="card_stroke">#232936</color>
+    <color name="text">#F2F4F8</color>
+    <color name="sub">#9AA3B2</color>
+    <color name="accent">#2F6BFF</color>
+    <color name="accent_pressed">#234FC0</color>
+    <color name="green">#47D18C</color>
+    <color name="orange">#F5A623</color>
+    <color name="btn_secondary">#1E2430</color>
+    <color name="btn_secondary_stroke">#2C3444</color>
+    <color name="btn_primary_fg">#FFFFFF</color>
+
+    <!-- 状态标签（chip） -->
+    <color name="chip_ok_bg">#123A26</color>
+    <color name="chip_ok_fg">#47D18C</color>
+    <color name="chip_wait_bg">#16305E</color>
+    <color name="chip_wait_fg">#8FB6FF</color>
+    <color name="chip_soon_bg">#4A3416</color>
+    <color name="chip_soon_fg">#F5A623</color>
+    <color name="chip_off_bg">#2A2D36</color>
+    <color name="chip_off_fg">#9AA3B2</color>
+    <color name="chip_err_bg">#3A1F1F</color>
+    <color name="chip_err_fg">#FF8A80</color>
+
+    <!-- 顶部提示条（人机验证 / 需要人工操作） -->
+    <color name="banner_bg">#4A3416</color>
+    <color name="banner_stroke">#F5A623</color>
+    <color name="banner_text">#FFD27A</color>
+
+    <!-- 桌面图标（深色系统主题：深蓝底 + 蓝礼盒 + 白丝带 + 白色蝴蝶结） -->
+    <color name="icon_bg">#101A2E</color>
+    <color name="ic_box">#2F7BFF</color>
+    <color name="ic_lid">#4C93FF</color>
+    <color name="ic_ribbon">#FFFFFF</color>
+    <color name="ic_bow">#FFFFFF</color>
+    <color name="ic_knot">#FFFFFF</color>
+</resources>

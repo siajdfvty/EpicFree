@@ -1,0 +1,17 @@
+# 构建产物（Releases 里提供 APK，不入库）
+*.apk
+*.idsig
+/Epic喜加一.apk
+
+# 签名证书：仓库不包含作者签名，构建时会自动生成
+android/keystore/
+*.jks
+*.keystore
+
+# 系统 / 编辑器杂物
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.log
