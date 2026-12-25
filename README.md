@@ -39,8 +39,8 @@ Android 小工具：自动领取 Epic Games Store 每周的免费内容（「喜
 以下链接与 Releases 里的安装包完全相同（SHA-256 见上），下载后校验再安装：
 
 - jsDelivr CDN（推荐，国内可直连）：
-  - https://testingcf.jsdelivr.net/gh/siajdfvty/EpicFree@assets/EpicFree-v1.4.apk
-  - https://gcore.jsdelivr.net/gh/siajdfvty/EpicFree@assets/EpicFree-v1.4.apk
+  - https://testingcf.jsdelivr.net/gh/siajdfvty/EpicFree@909b5d1a5cf4551c78e8cbbea9b4d9a1c69d13e4/EpicFree-v1.4.apk
+  - https://fastly.jsdelivr.net/gh/siajdfvty/EpicFree@assets/EpicFree-v1.4.apk
 - 第三方 GitHub 加速代理（公益服务，不保证长期稳定，失效就换下一个）：
   - https://gh-proxy.com/https://github.com/siajdfvty/EpicFree/releases/download/v1.4/EpicFree-v1.4.apk
   - https://gh-proxy.org/https://github.com/siajdfvty/EpicFree/releases/download/v1.4/EpicFree-v1.4.apk
