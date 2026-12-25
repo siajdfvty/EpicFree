@@ -25,28 +25,29 @@ Android 小工具：自动领取 Epic Games Store 每周的免费内容（「喜
 - **领取结果可回看**：通知和主页「上次运行」都能打开结果详情，已领取 / 已入库 / 没领取分组展示，每条带封面、未领取原因，并可点击进入对应商城页；没领到的条目可单独手动领取。
 - **卡住自动恢复**：领取页长时间停在等待按钮 / 加载状态时会自动刷新当前页面（每项最多 2 次），也可以随时点「刷新页面」手动重载；领取过程、日志和浏览器界面保持可见，需要人机验证时可直接手动接管。
 - **历史限免可跳转商城**：历史列表条目可点击打开商城商品页；老条目没有固定商品链接时使用商店搜索页兜底。领取结束后会同步 Epic 订单库，历史页按固定间隔刷新在线列表。
+- **崩溃可查**：万一闪退，堆栈会写到 App 私有目录的 `crash.log`（超过 64KB 先清空），下次打开主页在日志区显示「上次异常退出」和最后几行调用栈。
 - **浅色 / 深色自动适配**：界面配色、状态栏图标、桌面图标（深蓝底白蝴蝶结 ↔ 浅蓝底蓝蝴蝶结）全部跟随系统深色模式切换；另带 Android 13+ 单色主题图标。
 
 ## 下载
 
-- 安装包在 **[Releases](../../releases/latest)** 页面：下载 `EpicFree-v1.4.apk` 安装即可（Android 8.0+）。
-- 当前版本：**v1.4**（versionCode 5），约 142 KB（145,328 字节）。
-- APK SHA-256：`dfb18740958c20f679900b5f395e7cee6633db3af12d98df5ec5fa65488013f4`
+- 安装包在 **[Releases](../../releases/latest)** 页面：下载 `EpicFree-v1.5.apk` 安装即可（Android 8.0+）。
+- 当前版本：**v1.5**（versionCode 18），约 158 KB（162,025 字节）。
+- APK SHA-256：`cfc9dce63a5e21892469fd575df388eb5b7b6bf3a851e6600e5e9f6d8c81f745`
 - APK 签名证书 SHA-256：`766b2f297f6adca9e2af5712f0ea1833f76bedf9956c3bd0f25a067cb7684885`（后续版本同证书覆盖升级）
 
 ### 国内直连下载（GitHub 打不开时）
 
 以下链接与 Releases 里的安装包完全相同（SHA-256 见上），下载后校验再安装：
 
-- jsDelivr CDN（推荐，国内可直连）：
+- jsDelivr CDN（国内可直连，但目前缓存的还是旧版 v1.4；要装 v1.5 请用下面代理或 Releases）：
   - https://testingcf.jsdelivr.net/gh/siajdfvty/EpicFree@909b5d1a5cf4551c78e8cbbea9b4d9a1c69d13e4/EpicFree-v1.4.apk
   - https://fastly.jsdelivr.net/gh/siajdfvty/EpicFree@assets/EpicFree-v1.4.apk
 - 第三方 GitHub 加速代理（公益服务，不保证长期稳定，失效就换下一个）：
-  - https://gh-proxy.com/https://github.com/siajdfvty/EpicFree/releases/download/v1.4/EpicFree-v1.4.apk
-  - https://gh-proxy.org/https://github.com/siajdfvty/EpicFree/releases/download/v1.4/EpicFree-v1.4.apk
-  - https://ghproxy.imciel.com/https://github.com/siajdfvty/EpicFree/releases/download/v1.4/EpicFree-v1.4.apk
-  - https://xsadwsd.kdns.fr/https://github.com/siajdfvty/EpicFree/releases/download/v1.4/EpicFree-v1.4.apk
-  - https://fastgit.cc/https://github.com/siajdfvty/EpicFree/releases/download/v1.4/EpicFree-v1.4.apk
+  - https://gh-proxy.com/https://github.com/siajdfvty/EpicFree/releases/download/v1.5/EpicFree-v1.5.apk
+  - https://gh-proxy.org/https://github.com/siajdfvty/EpicFree/releases/download/v1.5/EpicFree-v1.5.apk
+  - https://ghproxy.imciel.com/https://github.com/siajdfvty/EpicFree/releases/download/v1.5/EpicFree-v1.5.apk
+  - https://xsadwsd.kdns.fr/https://github.com/siajdfvty/EpicFree/releases/download/v1.5/EpicFree-v1.5.apk
+  - https://fastgit.cc/https://github.com/siajdfvty/EpicFree/releases/download/v1.5/EpicFree-v1.5.apk
 
 > 系统可能提示「未备案 / 有风险」，这是自签名个人作品的正常提示，选「继续安装」即可；所有源码都在本仓库，可自行审阅或重新构建。
 
@@ -134,6 +135,7 @@ pwsh -NoProfile -File .\tools\build_history.ps1
 
 ## 更新记录
 
+- **v1.5**（2026-12-26）：性能与稳定性整轮优化——新增崩溃兜底与「上次异常退出」记录（堆栈写入 `crash.log`，下次打开主页贴到日志区）；主页数据没变时不再整表重建，从登录 / 领取 / 历史页返回、切后台回来时滚动位置不跳、封面不闪；进度通知节流（文案没变或间隔 <400ms 不重复发）；封面同一 URL 并发只下载一次；领取页 / 历史页 / 商城页退出时彻底回收 WebView；未登录时不再拿上一账号的领取记录误判「都已领取过」；历史同步与跨年统计等一批修复。
 - **v1.4**（2026-12-25，同名版本持续更新包）：新增安卓手游喜加一、其他限免礼包、多账号切换、历史限免与 Epic 订单同步；后续补充领取结果详情、未领取原因、手动领取、游戏封面与商城跳转、卡住自动刷新 / 手动刷新、历史条目商城跳转等体验修复。
 - **v1.3**（2026-12-25）：新增「历史限免」页（2018 年至今 737 条记录、封面、按月份分组）；新增「同步我的 Epic 库」「没接住 / 已入库」判断与年度统计、筛选；领取记录不再 30 天过期。
 - **v1.2**（2026-12-25）：界面与桌面图标自动跟随系统浅色 / 深色模式；新增 Android 13+ 单色主题图标。
