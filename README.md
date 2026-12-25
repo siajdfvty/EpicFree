@@ -31,7 +31,7 @@ Android 小工具：自动领取 Epic Games Store 每周的免费内容（「喜
 
 - 安装包在 **[Releases](../../releases/latest)** 页面：下载 `EpicFree-v1.4.apk` 安装即可（Android 8.0+）。
 - 当前版本：**v1.4**（versionCode 5），约 142 KB（145,328 字节）。
-- APK SHA-256：`fa417d5248a16838e9e14d72fc97657361da387e34760a997e72c5a83749d3a9`
+- APK SHA-256：`dfb18740958c20f679900b5f395e7cee6633db3af12d98df5ec5fa65488013f4`
 - APK 签名证书 SHA-256：`766b2f297f6adca9e2af5712f0ea1833f76bedf9956c3bd0f25a067cb7684885`（后续版本同证书覆盖升级）
 
 ### 国内直连下载（GitHub 打不开时）
