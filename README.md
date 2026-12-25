@@ -2,10 +2,6 @@
 
 Android 小工具：自动领取 Epic Games Store 每周的免费内容（「喜加一」）——包括**电脑游戏**、**安卓手游**和**其他限免礼包 / 附加内容**。纯 Java + 原生 WebView 实现，**不依赖 Gradle、不依赖任何第三方库、没有自建服务器**，安装包只有 100 多 KB。
 
-<p align="center">
-  <img src="docs/icon-preview.png" alt="图标预览：浅色 / 深色 / Android 13+ 主题图标" width="720">
-</p>
-
 ## 应用截图
 
 <p align="center">
