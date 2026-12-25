@@ -154,6 +154,22 @@
                 android:layout_height="1dp" />
 
             <TextView
+                android:id="@+id/btnSwitch"
+                style="@style/BtnSecondary"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingLeft="14dp"
+                android:paddingRight="14dp"
+                android:text="切换账号" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+
+            <TextView
                 android:id="@+id/btnClear"
                 style="@style/BtnSecondary"
                 android:layout_width="wrap_content"
@@ -161,15 +177,21 @@
                 android:paddingLeft="14dp"
                 android:paddingRight="14dp"
                 android:text="清除登录" />
-        </LinearLayout>
 
-        <TextView
-            android:id="@+id/btnHistory"
-            style="@style/BtnSecondary"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:text="历史限免 · 看看我错过了哪些 →" />
+            <Space
+                android:layout_width="10dp"
+                android:layout_height="1dp" />
+
+            <TextView
+                android:id="@+id/btnHistory"
+                style="@style/BtnSecondary"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:paddingLeft="8dp"
+                android:paddingRight="8dp"
+                android:text="历史限免 · 看看我错过了哪些 →" />
+        </LinearLayout>
 
         <!-- 本期免费游戏 -->
         <TextView
@@ -177,7 +199,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
-            android:text="本期免费游戏" />
+            android:text="本期免费游戏（电脑 / 安卓手游 / 其他限免）" />
 
         <TextView
             android:id="@+id/tvGamesUpdated"
@@ -246,5 +268,11 @@
                 android:textIsSelectable="true"
                 android:textSize="11sp" />
         </ScrollView>
+
+        <!-- 探测用：藏在页面里的 1dp WebView（在商店页同源环境里取「安卓手游喜加一」和「其他限免」数据） -->
+        <WebView
+            android:id="@+id/mainProbeWeb"
+            android:layout_width="1dp"
+            android:layout_height="1dp" />
     </LinearLayout>
 </ScrollView>

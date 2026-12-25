@@ -69,8 +69,10 @@ public class StoreWebActivity extends Activity {
                         String name = o.optString("name", "");
                         String path = o.optString("path", "");
                         if ("true".equals(attr)) {
-                            Prefs.setLogin(this, true, name);
-                            tvStatus.setText("已登录" + (name.length() > 0 ? "：" + name : "") + "，登录状态已保存");
+                            Prefs.onLoginSuccess(this, name);
+                            String shown = name;
+                            if (shown == null || shown.length() == 0) shown = Prefs.getCurrentAccountName(this);
+                            tvStatus.setText("已登录" + (shown.length() > 0 ? "：" + shown : "") + "，登录状态已保存");
                             tvStatus.setTextColor(getColor(R.color.green));
                         } else if ("false".equals(attr) || path.startsWith("/id/")) {
                             Prefs.setLogin(this, false, "");

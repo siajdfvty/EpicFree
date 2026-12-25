@@ -40,6 +40,8 @@ public final class History {
         public long startMs = 0;
         public long endMs = 0;
         public String img = "";
+        /** 0 = 电脑游戏；1 = 安卓手游喜加一 */
+        public int kind = 0;
 
         // 运行时状态，不落盘
         public int state = ENDED;
@@ -49,7 +51,7 @@ public final class History {
 
         Item copy() {
             Item x = new Item();
-            x.title = title; x.startMs = startMs; x.endMs = endMs; x.img = img;
+            x.title = title; x.startMs = startMs; x.endMs = endMs; x.img = img; x.kind = kind;
             return x;
         }
     }
@@ -78,6 +80,7 @@ public final class History {
                     it.startMs = a.optLong(1, 0);
                     it.endMs = a.optLong(2, 0);
                     it.img = a.optString(3, "");
+                    it.kind = a.optInt(4, 0);   // 旧数据没有第 5 项：按电脑游戏处理
                     if (it.title.length() > 0 && it.startMs > 0 && it.endMs > it.startMs) out.add(it);
                 }
             }
@@ -103,14 +106,18 @@ public final class History {
         List<Item> list = new ArrayList<>(sBundled.size() + 8);
         for (Item t : sBundled) list.add(t.copy());
 
-        // 1. 合并实时列表（当期 / 即将开始）：标题一致且档期接近的，用实时接口的起止时间和封面覆盖
+        // 1. 合并实时列表（当期 / 即将开始）：标题一致、同类别且档期接近的，用实时接口的起止时间和封面覆盖
+        //    「其他限免礼包（extra）」不进历史，只留在主页的当期列表
         List<Game> live = Game.listFromJson(Prefs.getGamesJson(c));
         for (Game g : live) {
             if (g == null || g.title == null || g.title.length() == 0 || g.startMs <= 0 || g.endMs <= g.startMs) continue;
+            if ("extra".equals(g.kind)) continue;
+            int gk = "mobile".equals(g.kind) ? 1 : 0;
             String nt = norm(g.title);
             Item same = null;
             for (Item it : list) {
-                if (Math.abs(it.startMs - g.startMs) > 3 * DAY) continue;
+                if (it.kind != gk) continue;
+                if (Math.abs(it.startMs - g.startMs) > 4 * DAY) continue;
                 String ni = norm(it.title);
                 if (ni.equals(nt) || ni.contains(nt) || nt.contains(ni)) { same = it; break; }
             }
@@ -124,6 +131,7 @@ public final class History {
                 it.startMs = g.startMs;
                 it.endMs = g.endMs;
                 it.img = g.image == null ? "" : g.image;
+                it.kind = gk;
                 list.add(it);
             }
         }

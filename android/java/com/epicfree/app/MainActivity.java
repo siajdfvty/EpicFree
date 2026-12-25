@@ -15,12 +15,17 @@ import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.webkit.CookieManager;
+import android.webkit.WebStorage;
+import android.webkit.WebView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -34,12 +39,17 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIF = 100;
 
     private TextView tvLoginStatus, tvNextAlarm, tvBattery, tvOverlay, tvLastRun, tvGamesUpdated, tvLog;
-    private TextView btnClaim, btnLogin, btnClear, btnClearLog, btnTestNotif, btnHistory;
+    private TextView btnClaim, btnLogin, btnSwitch, btnClear, btnClearLog, btnTestNotif, btnHistory;
     private Switch swAuto;
     private LinearLayout listGames;
     private ScrollView svLog;
+    private WebView probeWeb;
+    private ExtrasProbe probe;
+    private int loadSeq = 0;
     private boolean settingUi = false;
     private List<Game> games = new ArrayList<>();
+
+    private interface LoadCb { void onLoaded(List<Game> list, String err); }
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -55,6 +65,7 @@ public class MainActivity extends Activity {
         tvLog = findViewById(R.id.tvLog);
         btnClaim = findViewById(R.id.btnClaim);
         btnLogin = findViewById(R.id.btnLogin);
+        btnSwitch = findViewById(R.id.btnSwitch);
         btnClear = findViewById(R.id.btnClear);
         btnClearLog = findViewById(R.id.btnClearLog);
         btnTestNotif = findViewById(R.id.btnTestNotif);
@@ -62,6 +73,7 @@ public class MainActivity extends Activity {
         swAuto = findViewById(R.id.swAuto);
         listGames = findViewById(R.id.listGames);
         svLog = findViewById(R.id.svLog);
+        probeWeb = findViewById(R.id.mainProbeWeb);
 
         swAuto.setOnCheckedChangeListener((b, checked) -> {
             if (settingUi) return;
@@ -81,6 +93,7 @@ public class MainActivity extends Activity {
 
         btnClaim.setOnClickListener(v -> onClaimClick());
         btnLogin.setOnClickListener(v -> openLogin());
+        btnSwitch.setOnClickListener(v -> showSwitchDialog());
         btnClear.setOnClickListener(v -> confirmClearLogin());
         btnClearLog.setOnClickListener(v -> { Prefs.clearLog(this); refreshUi(); });
         tvBattery.setOnClickListener(v -> onBatteryClick());
@@ -105,20 +118,83 @@ public class MainActivity extends Activity {
         startActivity(i);
     }
 
+    /** 清掉 App 内所有 Epic Cookie / 网页本地数据，然后执行 after（在主线程）。 */
+    private void clearCookiesThen(Runnable after) {
+        CookieManager cm = CookieManager.getInstance();
+        cm.removeAllCookies(success -> runOnUiThread(() -> {
+            try { cm.flush(); } catch (Exception ignored) {}
+            try { WebStorage.getInstance().deleteAllData(); } catch (Exception ignored) {}
+            Web.presetCookies();
+            after.run();
+        }));
+    }
+
+    private void doLogout() {
+        clearCookiesThen(() -> {
+            Prefs.logout(this, true);
+            Prefs.log(this, "已退出登录（领取记录按账号保留）");
+            refreshUi();
+            toast("已退出登录");
+        });
+    }
+
     private void confirmClearLogin() {
         new AlertDialog.Builder(this)
                 .setTitle("清除登录数据")
-                .setMessage("将清除 App 内保存的 Epic 登录 Cookie 和登录状态（不会删已领取记录）。")
+                .setMessage("将退出当前账号并清除 App 内保存的 Epic 登录 Cookie。\n\n各账号的领取记录会保留，重新登录同一账号后仍能看到；想换号登录请用「切换账号」。")
                 .setNegativeButton("取消", null)
-                .setPositiveButton("清除", (d, w) -> {
-                    CookieManager cm = CookieManager.getInstance();
-                    cm.removeAllCookies(success -> runOnUiThread(() -> {
-                        try { cm.flush(); } catch (Exception ignored) {}
-                        Prefs.setLogin(this, false, "");
-                        Prefs.log(this, "已清除登录数据");
-                        refreshUi();
-                        toast("已清除登录数据");
-                    }));
+                .setPositiveButton("清除", (d, w) -> doLogout()).show();
+    }
+
+    /** 切换账号：选一个已保存账号（需重新登录该账号）/ 登录新账号 / 退出登录。 */
+    private void showSwitchDialog() {
+        final JSONArray accs = Prefs.getAccounts(this);
+        final String cur = Prefs.getCurrentAccountId(this);
+        final int login = Prefs.getLogin(this);
+        final List<String> ids = new ArrayList<>();
+        final List<String> labels = new ArrayList<>();
+        for (int i = 0; i < accs.length(); i++) {
+            JSONObject o = accs.optJSONObject(i);
+            if (o == null) continue;
+            String id = o.optString("id", "");
+            if (id.length() == 0) continue;
+            String name = o.optString("name", "账号");
+            String tag = "";
+            if (id.equals(cur)) tag = login == 1 ? "（当前登录）" : "（上次使用）";
+            ids.add(id);
+            labels.add(name + tag);
+        }
+        labels.add("＋ 登录其他账号（新账号）");
+        labels.add("退出登录 / 清除登录 Cookie");
+        new AlertDialog.Builder(this)
+                .setTitle("切换 Epic 账号")
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    if (which < ids.size()) {
+                        final String id = ids.get(which);
+                        final String name = Prefs.getAccountName(this, id);
+                        if (id.equals(cur) && login == 1) { toast("当前已经是「" + name + "」"); return; }
+                        new AlertDialog.Builder(this)
+                                .setTitle("切换到「" + name + "」")
+                                .setMessage("会清除当前登录 Cookie 并打开 Epic 登录页，请用「" + name + "」对应的 Epic 账号登录。\n\n领取记录按账号分开保存，切换后互不影响。")
+                                .setNegativeButton("取消", null)
+                                .setPositiveButton("继续", (d2, w2) -> clearCookiesThen(() -> {
+                                    Prefs.logout(this, true);
+                                    Prefs.setPendingAccount(this, id);
+                                    Prefs.log(this, "切换账号：准备登录「" + name + "」");
+                                    refreshUi();
+                                    openLogin();
+                                })).show();
+                    } else if (which == ids.size()) {
+                        clearCookiesThen(() -> {
+                            Prefs.logout(this, true);
+                            Prefs.setPendingAccount(this, "");
+                            Prefs.log(this, "切换账号：准备登录新账号");
+                            refreshUi();
+                            openLogin();
+                        });
+                    } else {
+                        confirmClearLogin();
+                    }
                 }).show();
     }
 
@@ -167,31 +243,68 @@ public class MainActivity extends Activity {
 
     private void onClaimClick() {
         askNotificationPermission();
-        final List<Game> todo = Game.filterTodo(this, games);
-        if (!todo.isEmpty()) { startClaim(todo); return; }
+        if (Prefs.getLogin(this) != 1) {
+            toast("还没登录 Epic 账号，请先登录再领取");
+            openLogin();
+            return;
+        }
+        long at = Prefs.getGamesAt(this);
+        if (at > 0 && System.currentTimeMillis() - at < 120_000L) {
+            final List<Game> todoNow = Game.filterTodo(this, games);
+            if (!todoNow.isEmpty()) { startClaim(todoNow); return; }
+        }
         btnClaim.setEnabled(false);
         btnClaim.setText("正在获取免费游戏列表…");
-        new Thread(() -> {
-            try {
-                List<Game> list = EpicApi.fetchFreeGames(20000);
-                Prefs.setGamesJson(this, Game.listToJson(list));
-                final List<Game> t = Game.filterTodo(this, list);
-                runOnUiThread(() -> {
-                    btnClaim.setEnabled(true);
-                    btnClaim.setText("一键领取本期免费游戏");
-                    renderGames(list);
-                    if (t.isEmpty()) toast("本期免费游戏都已领取过，或当前没有免费游戏");
-                    else startClaim(t);
-                });
-            } catch (Exception e) {
-                final String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                runOnUiThread(() -> {
-                    btnClaim.setEnabled(true);
-                    btnClaim.setText("一键领取本期免费游戏");
-                    toast("获取列表失败：" + msg);
-                });
+        loadAllGames((list, err) -> {
+            btnClaim.setEnabled(true);
+            btnClaim.setText("一键领取本期免费游戏");
+            if (list == null) { toast("获取列表失败：" + (err == null ? "网络异常" : err)); return; }
+            Prefs.setGamesJson(this, Game.listToJson(list));
+            renderGames(list);
+            final List<Game> t = Game.filterTodo(this, list);
+            if (t.isEmpty()) toast("本期免费游戏都已领取过，或当前没有免费游戏");
+            else startClaim(t);
+        });
+    }
+
+    /**
+     * 同时拉「电脑游戏接口（后台线程）」和「手游 + 其他限免（隐藏 WebView 探测）」，两边都回来（或失败）后合并回调。
+     * 任何一边失败都会沿用缓存里对应类别的数据；错过的回调按 loadSeq 丢弃。
+     */
+    private void loadAllGames(final LoadCb cb) {
+        final int seq = ++loadSeq;
+        final Object lock = new Object();
+        final List<Game>[] pcRes = new List[]{null};
+        final String[] pcErr = new String[]{null};
+        final List<Game>[] exRes = new List[]{null};
+        final boolean[] pcDone = {false}, exDone = {false}, delivered = {false};
+
+        final Runnable tryDeliver = () -> {
+            List<Game> merged; String err = null;
+            synchronized (lock) {
+                if (seq != loadSeq || delivered[0] || !pcDone[0] || !exDone[0]) return;
+                delivered[0] = true;
+                merged = Game.merge(pcRes[0], exRes[0], Game.listFromJson(Prefs.getGamesJson(this)));
+                if (merged.isEmpty() && pcErr[0] != null) err = pcErr[0];
             }
+            final List<Game> fList = err == null ? merged : null;
+            final String fErr = err;
+            runOnUiThread(() -> { if (seq == loadSeq) cb.onLoaded(fList, fErr); });
+        };
+
+        new Thread(() -> {
+            try { pcRes[0] = EpicApi.fetchFreeGames(20000); }
+            catch (Exception e) { pcErr[0] = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(); }
+            synchronized (lock) { pcDone[0] = true; }
+            runOnUiThread(tryDeliver);
         }, "epicfree-list").start();
+
+        if (probe != null) probe.cancel();
+        probe = new ExtrasProbe(this, probeWeb, list -> {
+            synchronized (lock) { exRes[0] = list == null ? new ArrayList<>() : list; exDone[0] = true; }
+            runOnUiThread(tryDeliver);
+        });
+        probe.start();
     }
 
     private void startClaim(List<Game> todo) {
@@ -209,7 +322,8 @@ public class MainActivity extends Activity {
 
         int login = Prefs.getLogin(this);
         if (login == 1) {
-            String name = Prefs.getLoginName(this);
+            String name = Prefs.getCurrentAccountName(this);
+            if (name.length() == 0) name = Prefs.getLoginName(this);
             tvLoginStatus.setText("已登录" + (name.length() > 0 ? "：" + name : " ✓"));
             tvLoginStatus.setTextColor(getColor(R.color.green));
         } else {
@@ -261,19 +375,16 @@ public class MainActivity extends Activity {
         List<Game> cached = Game.listFromJson(Prefs.getGamesJson(this));
         if (at > 0) renderGames(cached);
         if (!force && at > 0 && System.currentTimeMillis() - at < 120_000L) return;
-        new Thread(() -> {
-            try {
-                List<Game> list = EpicApi.fetchFreeGames(20000);
+        if (at == 0) tvGamesUpdated.setText("正在刷新免费游戏…");
+        loadAllGames((list, err) -> {
+            if (list != null) {
                 Prefs.setGamesJson(this, Game.listToJson(list));
-                runOnUiThread(() -> {
-                    renderGames(list);
-                    Notifier.announceNewGames(this, list);
-                });
-            } catch (Exception e) {
-                final String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                runOnUiThread(() -> tvGamesUpdated.setText("列表获取失败：" + msg + (at > 0 ? "（显示的是缓存）" : "")));
+                renderGames(list);
+                Notifier.announceNewGames(this, list);
+            } else {
+                tvGamesUpdated.setText("列表获取失败：" + (err == null ? "网络异常" : err) + (at > 0 ? "（显示的是缓存）" : ""));
             }
-        }, "epicfree-list").start();
+        });
     }
 
     private void renderGames(List<Game> list) {
@@ -293,18 +404,23 @@ public class MainActivity extends Activity {
             String sub;
             if (g.upcoming) {
                 sub = "即将开始 · " + fmtTime(g.startMs, "MM-dd HH:mm") + " 起免费";
+            } else if ("extra".equals(g.kind)) {
+                sub = "限免礼包 · 限时免费" + (g.regionBlocked ? " · 国区账号可能不可领" : "");
             } else {
-                sub = "截止 " + fmtTime(g.endMs, "MM-dd HH:mm") + (g.originalPrice > 0 ? " · 原价 " + fmtPrice(g) : "");
+                String lead = "mobile".equals(g.kind) ? "安卓手游 · " : "";
+                sub = lead + "截止 " + fmtTime(g.endMs, "MM-dd HH:mm") + (g.originalPrice > 0 ? " · 原价 " + fmtPrice(g) : "");
             }
             ((TextView) row.findViewById(R.id.tvGameSub)).setText(sub);
             TextView chip = row.findViewById(R.id.tvGameChip);
-            String st = Prefs.claimedStatus(this, g.id);
+            boolean logged = Prefs.getLogin(this) == 1;
+            String st = logged ? Prefs.claimedStatus(this, g.id) : "";   // 未登录不显示上一个账号的「已领取」
             int bg, fg;   // 颜色资源 id（浅色 / 深色模式各有一套，见 values-night/colors.xml）
             String label;
             if (g.upcoming) { label = "即将开始"; bg = R.color.chip_soon_bg; fg = R.color.chip_soon_fg; }
             else if ("claimed".equals(st)) { label = "已领取"; bg = R.color.chip_ok_bg; fg = R.color.chip_ok_fg; }
             else if ("existed".equals(st)) { label = "已在库中"; bg = R.color.chip_ok_bg; fg = R.color.chip_ok_fg; }
-            else if (cur) { label = "可领取"; bg = R.color.chip_wait_bg; fg = R.color.chip_wait_fg; }
+            else if (cur && logged) { label = "可领取"; bg = R.color.chip_wait_bg; fg = R.color.chip_wait_fg; }
+            else if (cur) { label = "登录后领取"; bg = R.color.chip_wait_bg; fg = R.color.chip_wait_fg; }
             else { label = "已结束"; bg = R.color.chip_off_bg; fg = R.color.chip_off_fg; }
             chip.setText(label);
             chip.setTextColor(getColor(fg));
@@ -359,6 +475,11 @@ public class MainActivity extends Activity {
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    @Override protected void onDestroy() {
+        if (probe != null) probe.cancel();
+        super.onDestroy();
     }
 
     private void toast(String s) {

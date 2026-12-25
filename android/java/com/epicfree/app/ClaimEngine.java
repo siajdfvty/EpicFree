@@ -171,11 +171,14 @@ public class ClaimEngine {
         Game g = queue.get(idx);
         gameOver = false;
         state = new JSONObject();
+        boolean direct = "mobile".equals(g.kind) && g.directUrl != null && g.directUrl.length() > 0;
         try {
             state.put("clicked", new JSONObject());
             state.put("ownedAtGet", -1);
+            state.put("direct", direct);
         } catch (Exception ignored) {}
-        deadline = System.currentTimeMillis() + BASE_DEADLINE_MS;
+        long limit = "extra".equals(g.kind) ? 75_000L : ("mobile".equals(g.kind) ? 120_000L : BASE_DEADLINE_MS);
+        deadline = System.currentTimeMillis() + limit;
         paidSince = 0; userSince = 0; lastUserKind = null; lastNote = ""; lastNoteAt = 0;
         tapCount = 0; lastTapAt = 0; challengeLogged = false;
         pageLoads = 0; loadRetries = 0;
@@ -183,11 +186,17 @@ public class ClaimEngine {
         g.statusText = "正在打开页面…";
         listener.onGameUpdate(g);
         listener.onProgress("正在打开：" + g.title);
-        listener.onLog("▶ 开始处理：" + g.title);
+        listener.onLog("▶ 开始处理：" + g.title + kindTag(g));
         pageLoading = true;
         pageStartAt = System.currentTimeMillis();
-        wv.loadUrl(g.url);
+        wv.loadUrl(direct ? g.directUrl : g.url);
         scheduleTick(900);
+    }
+
+    private static String kindTag(Game g) {
+        if ("mobile".equals(g.kind)) return "（安卓手游）";
+        if ("extra".equals(g.kind)) return "（其他限免）";
+        return "";
     }
 
     private void tick() {
@@ -201,7 +210,8 @@ public class ClaimEngine {
                     listener.onLog("页面加载超时，重试一次…");
                     pageStartAt = now;
                     pageLoads = 0;
-                    wv.loadUrl(g.url);
+                    boolean directRetry = "mobile".equals(g.kind) && g.directUrl != null && g.directUrl.length() > 0;
+                    wv.loadUrl(directRetry ? g.directUrl : g.url);
                 } else {
                     finishGame("error", "页面加载超时（网络不通或 Epic 打不开）");
                     return;
@@ -242,10 +252,13 @@ public class ClaimEngine {
 
         if ("clickedGet".equals(e)) {
             listener.onLog("已点击「" + r.optString("label", "Get") + "」，等待结算窗口…");
-            Prefs.setLogin(ctx, true, "");
+            Prefs.onLoginSuccess(ctx, "");
             g.statusText = "已点「获取」，等待结算…";
             listener.onGameUpdate(g);
             deadline = Math.max(deadline, now + EXTEND_ON_CLICK_MS);
+        } else if ("carterror".equals(e)) {
+            finishGame("failed", "Epic 购物车异常（「购物车遇到了问题」）：请打开商店 → 购物车清空过期商品后再试");
+            return;
         } else if ("clickedOrder".equals(e)) {
             boolean retry = r.optBoolean("retry", false);
             String label = r.optString("label", "Add to library");
@@ -261,11 +274,11 @@ public class ClaimEngine {
         } else if ("retryGet".equals(e)) {
             listener.onLog("「获取」那一下似乎没生效，重试一次");
         } else if ("done".equals(e)) {
-            Prefs.setLogin(ctx, true, "");
+            Prefs.onLoginSuccess(ctx, "");
             finishGame("claimed", "已领取成功");
             return;
         } else if ("owned".equals(e)) {
-            Prefs.setLogin(ctx, true, "");
+            Prefs.onLoginSuccess(ctx, "");
             finishGame("existed", "已在库中，无需领取");
             return;
         } else if ("signedout".equals(e)) {

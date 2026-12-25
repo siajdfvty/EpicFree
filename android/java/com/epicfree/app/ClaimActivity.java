@@ -73,7 +73,9 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
         tvProgress.setText("正在获取本期免费游戏列表…");
         new Thread(() -> {
             try {
-                List<Game> all = EpicApi.fetchFreeGames(20000);
+                List<Game> pc = EpicApi.fetchFreeGames(20000);
+                // 沿用缓存里的「安卓手游 / 其他限免」，避免从通知进来只剩电脑游戏
+                List<Game> all = Game.merge(pc, null, Game.listFromJson(Prefs.getGamesJson(this)));
                 Prefs.setGamesJson(this, Game.listToJson(all));
                 final List<Game> todo = Game.filterTodo(this, all);
                 runOnUiThread(() -> {
@@ -123,8 +125,11 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
 
     private String subtitle(Game g) {
         StringBuilder sb = new StringBuilder();
+        if ("mobile".equals(g.kind)) sb.append("安卓手游 · ");
+        else if ("extra".equals(g.kind)) sb.append("其他限免 · ");
         if (g.endMs > 0) sb.append("截止 ").append(MainActivity.fmtTime(g.endMs, "MM-dd HH:mm"));
         if (g.originalPrice > 0) sb.append(" · 原价 ").append(MainActivity.fmtPrice(g));
+        if ("extra".equals(g.kind) && g.regionBlocked) sb.append(" · 国区账号可能不可领");
         return sb.toString();
     }
 

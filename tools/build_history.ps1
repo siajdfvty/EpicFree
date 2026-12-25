@@ -1,11 +1,12 @@
 # 生成历史限免数据 assets\free_history.json
-# 数据源：framesgames.com 的 Epic 历年免费游戏清单（2018-2026），缺失的最近几天手工补齐（与小黑盒/Epic 接口核对过）。
-# 封面：Epic 商店 GraphQL 对脚本 IP 返回 403，改用 Steam 商店公开搜索接口按名字匹配 appid，取 header.jpg。
+# 数据源：framesgames.com 的 Epic 历年免费游戏清单（2018-2026 电脑版 + 2025-2026 安卓手游），缺失的最近几天手工补齐（与 Epic 接口核对过）。
+# 封面：Epic 商店 GraphQL 对脚本 IP 返回 403，改用 Steam 商店公开搜索接口按名字匹配 appid，取 header.jpg；手游有同名 Steam 版也能配上封面，找不到就留空。
+# 每条格式：[标题, 开始毫秒, 结束毫秒, 封面, 类型]  类型 0=电脑游戏 1=安卓手游
 # 用法：pwsh -File build_history.ps1
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$root = Split-Path -Parent $PSScriptRoot                      # 仓库根目录
+$root = Split-Path -Parent $PSScriptRoot                      # ...\源码
 $outJson = Join-Path $root "android\assets\free_history.json"
 $cacheFile = Join-Path $PSScriptRoot "history_cache.json"
 $UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
@@ -13,18 +14,25 @@ $UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like
 # ---------- 1. 抓取并解析历年清单 ----------
 $html = (Invoke-WebRequest -Uri 'https://framesgames.com/epic-games-store-free-games-list/' -TimeoutSec 30 -UseBasicParsing).Content
 $tables = [regex]::Matches($html, '<table[\s\S]*?</table>')
-$raw = @()
-for ($k = 0; $k -lt 9; $k++) {                                # 前 9 张表 = 2018..2026，第 10 张是手游，不要
+$raw = @()       # 电脑版游戏
+$rawMob = @()    # 手游喜加一
+for ($k = 0; $k -lt $tables.Count; $k++) {
+    $isPc = $k -lt 9
+    $isMob = $k -eq 9
+    if (-not ($isPc -or $isMob)) { continue }
     foreach ($m in [regex]::Matches($tables[$k].Value, '<tr><td>([^<]*)</td><td>([^<]*)</td>')) {
         $d = $m.Groups[1].Value.Trim()
         $t = [System.Net.WebUtility]::HtmlDecode($m.Groups[2].Value.Trim())
-        $dt = [datetime]::ParseExact($d, 'd MMM yyyy', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal)
-        $raw += [pscustomobject]@{ title = $t; date = $dt }
+        try {
+            $dt = [datetime]::ParseExact($d, 'd MMM yyyy', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal)
+        } catch { continue }
+        $obj = [pscustomobject]@{ title = $t; date = $dt }
+        if ($isPc) { $raw += $obj } else { $rawMob += $obj }
     }
 }
-Write-Host "framesgames 解析到 $($raw.Count) 条"
+Write-Host "framesgames 解析到：电脑版 $($raw.Count) 条，手游 $($rawMob.Count) 条"
 
-# 清单更新到 12-22（UTC），把 12-23、12-24 两条按 Epic 当期接口/小黑盒补齐
+# 清单更新到 12-22（UTC），把 12-23、12-24 按 Epic 当期接口/小黑盒补齐；手游补上本期 Calico（12-24 16:00 UTC 起）
 $have = @{}
 foreach ($x in $raw) { $have[$x.title + '|' + $x.date.ToString('yyyy-MM-dd')] = 1 }
 foreach ($add in @(
@@ -33,19 +41,40 @@ foreach ($add in @(
     )) {
     if (-not $have.ContainsKey($add.title + '|' + $add.date.ToString('yyyy-MM-dd'))) { $raw += [pscustomobject]$add }
 }
-
-# UTC 16:00 开领 = 北京时间次日 00:00；去重
-$items = @()
-$seen = @{}
-foreach ($x in $raw) {
-    $key = $x.title + '|' + $x.date.ToString('yyyy-MM-dd')
-    if ($seen.ContainsKey($key)) { continue }
-    $seen[$key] = 1
-    $start = [datetimeoffset]::new($x.date.Year, $x.date.Month, $x.date.Day, 16, 0, 0, [TimeSpan]::Zero).ToUnixTimeMilliseconds()
-    $items += [pscustomobject]@{ title = $x.title; startMs = $start; endMs = 0; img = '' }
+$haveMob = @{}
+foreach ($x in $rawMob) { $haveMob[$x.title + '|' + $x.date.ToString('yyyy-MM-dd')] = 1 }
+foreach ($add in @(
+        @{ title = 'Calico'; date = [datetime]'2026-12-24' }
+    )) {
+    if (-not $haveMob.ContainsKey($add.title + '|' + $add.date.ToString('yyyy-MM-dd'))) { $rawMob += [pscustomobject]$add }
 }
-$items = $items | Sort-Object startMs
-$distinctStarts = @($items | Select-Object -ExpandProperty startMs -Unique | Sort-Object)
+
+# UTC 16:00 开领 = 北京时间次日 00:00；去重；按同一类型里的下一个开领日算结束时间
+function Make-Items($rawList, [int]$kind) {
+    $items = @()
+    $seen = @{}
+    foreach ($x in $rawList) {
+        $dt = $x.date
+        $key = $x.title + '|' + $dt.ToString('yyyy-MM-dd')
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = 1
+        $start = [datetimeoffset]::new($dt.Year, $dt.Month, $dt.Day, 16, 0, 0, [TimeSpan]::Zero).ToUnixTimeMilliseconds()
+        $items += [pscustomobject]@{ title = $x.title; startMs = [long]$start; endMs = [long]0; img = ''; kind = $kind }
+    }
+    $items = @($items | Sort-Object startMs)
+    $distinctStarts = @($items | Select-Object -ExpandProperty startMs -Unique | Sort-Object)
+    foreach ($it in $items) {
+        $next = $null
+        foreach ($s in $distinctStarts) { if ([long]$s -gt [long]$it.startMs) { $next = $s; break } }
+        if ($null -ne $next) { $it.endMs = [long]$next }
+        else { $it.endMs = [long]($it.startMs + 7L * 24 * 3600 * 1000) }
+        if ($kind -eq 0 -and $it.title -eq 'Sea of Stars: Sunset Edition') { $it.endMs = [long]($it.startMs + 24L * 3600 * 1000) }   # 圣诞每日限免，次日 00:00 结束
+    }
+    return $items
+}
+$items = @(Make-Items $raw 0) + @(Make-Items $rawMob 1)
+$items = @($items | Sort-Object startMs)
+Write-Host "合并后条目：$($items.Count) 条（电脑 $(@($items | Where-Object { $_.kind -eq 0 }).Count)，手游 $(@($items | Where-Object { $_.kind -eq 1 }).Count)）"
 
 # ---------- 2. Steam 封面匹配 ----------
 if (Test-Path $cacheFile) {
@@ -152,7 +181,7 @@ if ($todoTitles.Count -gt 0) {
 # ---------- 3. 拼 JSON ----------
 function JStr([string]$s) { return ($s | ConvertTo-Json -Compress) }
 $sbJson = New-Object System.Text.StringBuilder
-[void]$sbJson.Append('{"updated":"2026-12-25","source":"framesgames.com archive + Steam appid covers","items":[')
+[void]$sbJson.Append('{"updated":"2026-12-25","source":"framesgames.com archive (PC + mobile) + Steam appid covers","items":[')
 $withImg = 0; $first = $true
 foreach ($it in $items) {
     $h = $cache[$it.title]
@@ -161,14 +190,9 @@ foreach ($it in $items) {
         $img = if ($h.img) { [string]$h.img } else { "https://cdn.akamai.steamstatic.com/steam/apps/$($h.id)/header.jpg" }
         $withImg++
     }
-    # 结束时间 = 下一个开领日；没有下一个就 +7 天
-    $next = $null
-    foreach ($s in $distinctStarts) { if ($s -gt $it.startMs) { $next = $s; break } }
-    $end = if ($null -ne $next) { [long]$next } else { [long]($it.startMs + 7L * 24 * 3600 * 1000) }
-    if ($it.title -eq 'Sea of Stars: Sunset Edition') { $end = [long]($it.startMs + 24L * 3600 * 1000) }   # 圣诞每日限免，次日 00:00 结束
     if (-not $first) { [void]$sbJson.Append(',') }
     $first = $false
-    [void]$sbJson.Append('[' + (JStr $it.title) + ',' + $it.startMs + ',' + $end + ',' + (JStr $img) + ']')
+    [void]$sbJson.Append('[' + (JStr $it.title) + ',' + $it.startMs + ',' + $it.endMs + ',' + (JStr $img) + ',' + $it.kind + ']')
 }
 [void]$sbJson.Append(']}')
 $dir = Split-Path -Parent $outJson

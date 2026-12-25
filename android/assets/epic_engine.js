@@ -30,12 +30,14 @@
   var L_FREEORDER = arr('add to library|أضف إلى المكتبة|zur bibliothek hinzufügen|añadir a la biblioteca|agregar a la biblioteca|ajouter à la bibliothèque|aggiungi alla libreria|ライブラリに追加|라이브러리에 추가|dodaj do biblioteki|adicionar à biblioteca|добавить в библиотеку|เพิ่มไปยังไลบรารี|kütüphaneye ekle|添加到库|新增至收藏庫');
   var L_PAID = arr('place order|place your order|complete order|pay now|purchase|complete purchase|confirm purchase');
   var L_CONSENT = arr('i accept');
-  var L_DONE = arr('thanks for your order|it\'s all yours|it’s all yours|has been added to your library');
+  var L_DONE = arr('thanks for your order|thank you for your order|order confirmed|purchase complete|it\'s all yours|it’s all yours|has been added to your library|感谢您的订单|感谢您的购买|订单已完成|购买成功');
   var L_REGION = arr('unavailable in your platform or region|unavailable in your region|当前在您所在平台或地区不可用|此内容目前并未在你所使用的平台或你所在的地域中开放');
   var L_ERRORGATE = arr('this content is currently unavailable.|此内容当前不可用。');
   var L_DEVNS = arr('not supported|not compatible|الجهاز غير مدعوم|هذا المنتج غير متوافق مع جهازك الحالي|gerät wird nicht unterstützt|dieses produkt ist mit deinem aktuellen gerät nicht kompatibel|dispositivo no compatible|este producto no es compatible con tu dispositivo actual|appareil non compatible|ce produit n\'est pas compatible avec votre appareil|dispositivo non supportato|questo prodotto non è compatibile col dispositivo che stai utilizzando|デバイスはサポートされていません|この製品はご利用のデバイスに対応していません|지원되지 않는 기기|이 제품은 해당 기기와 호환되지 않습니다|urządzenie nie jest obsługiwane|ten produkt nie jest kompatybilny z używanym przez ciebie urządzeniem|dispositivo incompatível|este produto não é compatível com seu dispositivo atual|устройство не поддерживается|этот продукт несовместим с вашим текущим устройством|อุปกรณ์ไม่รองรับ|อุปกรณ์ปัจจุบันของคุณไม่รองรับผลิตภัณฑ์นี้|cihaz desteklenmiyor|bu ürün mevcut cihazınla uyumlu değil|设备不受支持|此产品与您当前的设备不兼容|裝置不支援|此產品與你目前的裝置不相容');
   var L_TOTAL = arr('total|order total|total:|order total:|总计|合计|订单总额|訂單總計|總計');
   var PAID_RE = /^(?:place (?:your )?order|complete order|pay(?: now| .*\d)?|(?:complete |confirm )?purchase)$/;
+  // 购物车异常（常见于购物车里残留了已下架/已领过的商品）
+  var L_CARTERR = arr('购物车遇到了问题|购物车遇到问题|我們無法完成購買|我们无法完成购买|your cart encountered a problem|we were unable to complete your purchase|unable to complete your purchase');
 
   function norm(t) { return String(t == null ? '' : t).replace(/\s+/g, ' ').trim().toLowerCase(); }
   function inSet(list, txt) { return list.indexOf(norm(txt)) >= 0; }
@@ -266,6 +268,9 @@
       var nav = document.querySelector('egs-navigation');
       var logged = nav ? nav.getAttribute('isloggedin') : null;
       if (logged === 'false') return res('signedout');
+      try {
+        if (document.body && norm(renderedText(document)).indexOf('account id is missing') >= 0) return res('signedout');
+      } catch (e) { /* ignore */ }
 
       // ---- 内容门槛（年龄 / 成人内容 / 地区 / 内容不可用）----
       var gate = document.querySelector('section[data-testid="content-gate"]');
@@ -317,6 +322,15 @@
         }
       }
 
+      // 手游直接下单页（/purchase?offers=1-...）：没有「获取」按钮，直接进入结算处理
+      if (S.direct && !C.get) {
+        if (ownedBtn && !getBtn) return res('owned');
+        S.ownedAtGet = ownedCount;
+        C.get = now;
+      }
+      // 手游直接下单：下单成功后页面如果回到商品页显示「已在库中」，也算完成
+      if (S.direct && C.get && ownedBtn && !getBtn) return res('done', { via: 'direct-owned' });
+
       if (!C.get) {
         if (getBtn) {
           S.ownedAtGet = ownedCount;
@@ -333,7 +347,13 @@
         return res('idle', { note: 'nobtn' });
       }
 
-      // ---- 点过「获取」之后 ----
+      // ---- 点过「获取」（或手游直接下单）之后 ----
+      // 购物车异常：Epic 弹「非常抱歉，您的购物车遇到了问题，我们无法完成购买…」
+      for (var ei = 0; ei < docs.length; ei++) {
+        var etErr = norm(renderedText(docs[ei]));
+        if (etErr && containsAny(L_CARTERR, etErr)) return res('carterror');
+      }
+
       // 人机验证：只读判断、不点任何结算按钮；把验证框位置告诉 Android 端（它会用真实触摸去勾选复选框）
       var capBox = findCaptchaBox(docs);
       if (capBox) return res('user', { k: 'captcha', cap: capBox });
@@ -357,6 +377,7 @@
         if (/^\/(?:[a-z]{2}(?:-[A-Za-z]{2,4})?\/)?(?:checkout|purchase)(\/|$)/.test(pn)) co.push(frames[i]);
       }
       if (!co.length) co = frames.length ? frames : [];
+      if (S.direct) co = frames.length ? frames.concat([document]) : [document];
 
       // ---- 弹窗处理 ----
       var dialogCount = 0, dnsBtn = null, yesBtn = null;
@@ -422,7 +443,7 @@
           if (isPaidLabel(lb2)) { if (!paidLabel) paidLabel = lb2; }
           if (!b2.disabled && inSet(L_FREEORDER, lb2) && !freeBtn) freeBtn = b2;
         }
-        if (frames.length > 0) { var pt = readPaidTotal(co[i]); if (pt && !paidTotal) paidTotal = pt; }
+        if (frames.length > 0 || S.direct) { var pt = readPaidTotal(co[i]); if (pt && !paidTotal) paidTotal = pt; }
       }
 
       if (paidLabel) {

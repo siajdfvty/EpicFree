@@ -30,6 +30,8 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
 
     private final Handler H = new Handler(Looper.getMainLooper());
     private WebView web;
+    private WebView probeWeb;
+    private ExtrasProbe probe;
     private ClaimEngine engine;
     private PowerManager.WakeLock wake;
     private boolean engineStarted = false;
@@ -61,7 +63,7 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
             if (pm != null) {
                 wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "epicfree:claim");
                 wake.setReferenceCounted(false);
-                wake.acquire(10 * 60 * 1000L);
+                wake.acquire(15 * 60 * 1000L);
             }
         } catch (Exception ignored) {}
         new Thread(new Runnable() {
@@ -71,31 +73,74 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
     }
 
     private void loadGames() {
+        final boolean checkOnly = !Prefs.isAuto(this);   // 没开「自动领取」：只检查并提醒有新免费游戏
+        if (Prefs.getLogin(this) != 1) {
+            Prefs.log(this, "定时检查：还没有登录 Epic 账号，跳过（请回 App 登录后再试）");
+            if (!checkOnly) {
+                Notifier.result(this, "Epic 自动领取未执行", "还没登录 Epic 账号（或登录已过期），请打开 App 点「登录 Epic / 打开商店」重新登录。", false);
+            }
+            H.post(new Runnable() { @Override public void run() { finishService(); } });
+            return;
+        }
+        List<Game> pc = null;
+        String pcErr = null;
         try {
-            final boolean checkOnly = !Prefs.isAuto(this);   // 没开「自动领取」：只检查并提醒有新免费游戏
-            List<Game> all = EpicApi.fetchFreeGames(20000);
+            pc = EpicApi.fetchFreeGames(20000);
+        } catch (Exception e) {
+            pcErr = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        }
+        final List<Game> fPc = pc;
+        final String fErr = pcErr;
+        H.post(new Runnable() { @Override public void run() { startProbe(checkOnly, fPc, fErr); } });
+    }
+
+    /** 后台同样要拿到「安卓手游 + 其他限免」：用一个不在界面上的 WebView 去商店页同源探测。 */
+    private void startProbe(final boolean checkOnly, final List<Game> pc, final String pcErr) {
+        if (!RUNNING) return;
+        try {
+            probeWeb = new WebView(getApplicationContext());
+            probeWeb.setLayoutParams(new ViewGroup.LayoutParams(1080, 1920));
+            probe = new ExtrasProbe(this, probeWeb, new ExtrasProbe.Callback() {
+                @Override public void onResult(List<Game> list) { processGames(checkOnly, pc, list, pcErr); }
+            });
+            probe.start();
+        } catch (Throwable t) {
+            processGames(checkOnly, pc, null, pcErr);
+        }
+    }
+
+    private void processGames(final boolean checkOnly, final List<Game> pc, final List<Game> extras, final String pcErr) {
+        if (!RUNNING) return;
+        try { if (probe != null) probe.cancel(); } catch (Exception ignored) {}
+        probe = null;
+        try { if (probeWeb != null) { probeWeb.destroy(); probeWeb = null; } } catch (Exception ignored) {}
+        try {
+            List<Game> all = Game.merge(pc, extras, Game.listFromJson(Prefs.getGamesJson(this)));
+            if (all.isEmpty()) {
+                Prefs.log(this, "定时检查：获取免费列表失败（" + (pcErr == null ? "没有数据" : pcErr) + "）");
+                finishService();
+                return;
+            }
             Prefs.setGamesJson(this, Game.listToJson(all));
             if (checkOnly) {
                 Notifier.announceNewGames(this, all);
                 List<Game> left = Game.filterTodo(this, all);
-                Prefs.log(this, left.isEmpty() ? "定时检查：当前没有新的免费游戏" : "定时检查：有 " + left.size() + " 个免费游戏还没领，已发通知提醒");
-                H.post(new Runnable() { @Override public void run() { finishService(); } });
+                Prefs.log(this, left.isEmpty() ? "定时检查：当前没有新的免费游戏" : "定时检查：有 " + left.size() + " 个免费游戏/限免还没领，已发通知提醒");
+                finishService();
                 return;
             }
             Notifier.markKnown(this, all);
             final List<Game> todo = Game.filterTodo(this, all);
             if (todo.isEmpty()) {
                 Prefs.log(this, "定时检查：本期免费游戏均已领取，无需操作");
-                H.post(new Runnable() { @Override public void run() { finishService(); } });
+                finishService();
                 return;
             }
-            H.post(new Runnable() {
-                @Override public void run() { startEngine(todo); }
-            });
+            startEngine(todo);
         } catch (Exception e) {
             final String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-            Prefs.log(this, "定时检查：获取免费列表失败（" + msg + "）");
-            H.post(new Runnable() { @Override public void run() { finishService(); } });
+            Prefs.log(this, "定时检查：处理免费列表失败（" + msg + "）");
+            finishService();
         }
     }
 
@@ -152,6 +197,9 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
 
     private void finishService() {
         try { if (engine != null) engine.stop(); } catch (Exception ignored) {}
+        try { if (probe != null) probe.cancel(); } catch (Exception ignored) {}
+        probe = null;
+        try { if (probeWeb != null) { probeWeb.destroy(); probeWeb = null; } } catch (Exception ignored) {}
         detachOverlay();
         try { if (web != null) { web.destroy(); web = null; } } catch (Exception ignored) {}
         try { stopForeground(true); } catch (Exception ignored) {}
@@ -169,6 +217,7 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
 
     @Override public void onDestroy() {
         try { if (engine != null) engine.stop(); } catch (Exception ignored) {}
+        try { if (probe != null) probe.cancel(); } catch (Exception ignored) {}
         detachOverlay();
         releaseWake();
         RUNNING = false;

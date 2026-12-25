@@ -115,7 +115,9 @@ public class HistoryActivity extends Activity {
             try {
                 List<Game> l = EpicApi.fetchFreeGames(15000);
                 if (l != null && !l.isEmpty()) {
-                    Prefs.setGamesJson(this, Game.listToJson(l));
+                    // 只刷新电脑版，保留缓存里的安卓手游 / 其他限免条目
+                    List<Game> cached = Game.listFromJson(Prefs.getGamesJson(this));
+                    Prefs.setGamesJson(this, Game.listToJson(Game.merge(l, null, cached)));
                     runOnUiThread(() -> { if (!destroyed) reloadData(); });
                 }
             } catch (Exception ignored) {}
@@ -148,10 +150,10 @@ public class HistoryActivity extends Activity {
         if (synced) {
             tvMiss.setText("你已入库 " + ownedYear + " 款，没接住 " + missYear + " 款（往年累计已入库 " + ownAll + " 款）");
             tvSyncInfo.setText("已同步 Epic 库：" + Prefs.getOwnedCount(this) + " 条订单记录 · " + MainActivity.fmtTime(Prefs.getOwnedAt(this), "MM-dd HH:mm")
-                    + " · 共收录 " + all.size() + " 条限免记录，数据更新到 " + History.bundledUpdated(this));
+                    + " · 共收录 " + all.size() + " 条限免记录（含安卓手游），数据更新到 " + History.bundledUpdated(this));
         } else {
             tvMiss.setText("本 App 领过并记录 " + ownAll + " 款；想知道「没接住」哪些，点右上角同步你的 Epic 库");
-            tvSyncInfo.setText("还没同步过 · 共收录 " + all.size() + " 条限免记录，数据更新到 " + History.bundledUpdated(this));
+            tvSyncInfo.setText("还没同步过 · 共收录 " + all.size() + " 条限免记录（含安卓手游），数据更新到 " + History.bundledUpdated(this));
         }
     }
 
@@ -384,7 +386,7 @@ public class HistoryActivity extends Activity {
                 cover.setImageDrawable(null);
             }
             ((TextView) v.findViewById(R.id.tvHistTitle)).setText(it.title);
-            ((TextView) v.findViewById(R.id.tvHistDate)).setText(dateRange(it));
+            ((TextView) v.findViewById(R.id.tvHistDate)).setText(dateRange(it) + (it.kind == 1 ? " · 安卓手游" : ""));
             paintChip(v.findViewById(R.id.tvHistChip), it);
             return v;
         }
