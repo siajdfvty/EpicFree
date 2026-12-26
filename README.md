@@ -37,20 +37,6 @@ Android 小工具：自动领取 Epic Games Store 每周的免费内容（「喜
 - APK SHA-256：`cfc9dce63a5e21892469fd575df388eb5b7b6bf3a851e6600e5e9f6d8c81f745`
 - APK 签名证书 SHA-256：`766b2f297f6adca9e2af5712f0ea1833f76bedf9956c3bd0f25a067cb7684885`（后续版本同证书覆盖升级）
 
-### 国内直连下载（GitHub 打不开时）
-
-以下链接与 Releases 里的安装包完全相同（SHA-256 见上），下载后校验再安装：
-
-- jsDelivr CDN（国内可直连，已同步到 v1.5，与上面的包字节一致）：
-  - https://testingcf.jsdelivr.net/gh/siajdfvty/EpicFree@assets/EpicFree-v1.5.apk
-  - https://fastly.jsdelivr.net/gh/siajdfvty/EpicFree@assets/EpicFree-v1.5.apk
-- 第三方 GitHub 加速代理（公益服务，不保证长期稳定，失效就换下一个）：
-  - https://gh-proxy.com/https://github.com/siajdfvty/EpicFree/releases/download/v1.5/EpicFree-v1.5.apk
-  - https://gh-proxy.org/https://github.com/siajdfvty/EpicFree/releases/download/v1.5/EpicFree-v1.5.apk
-  - https://ghproxy.imciel.com/https://github.com/siajdfvty/EpicFree/releases/download/v1.5/EpicFree-v1.5.apk
-  - https://xsadwsd.kdns.fr/https://github.com/siajdfvty/EpicFree/releases/download/v1.5/EpicFree-v1.5.apk
-  - https://fastgit.cc/https://github.com/siajdfvty/EpicFree/releases/download/v1.5/EpicFree-v1.5.apk
-
 > 系统可能提示「未备案 / 有风险」，这是自签名个人作品的正常提示，选「继续安装」即可；所有源码都在本仓库，可自行审阅或重新构建。
 
 ## 使用说明
