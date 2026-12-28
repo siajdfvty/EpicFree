@@ -178,12 +178,14 @@ public class Game {
         List<Game> todo = new ArrayList<>();
         if (all == null) return todo;
         boolean logged = Prefs.getLogin(ctx) == 1;
+        Set<String> pcConflictKeys = logged ? History.pcConflictKeys(all) : new HashSet<>();
+        Set<String> ownedSet = logged ? Prefs.ownedNormSet(ctx) : new HashSet<>();
         for (Game g : all) {
             if (!g.isCurrent()) continue;
             if (Prefs.isSkipped(ctx, g.id)) continue;   // 用户选择了「不领取」
             if (logged && g.hardRegionBlocked()) continue;    // 登录后确认当前账号所在地区不可领的礼包，自动跳过（PC 周免交给商店页实际确认）
             if (logged && (Prefs.claimedStatus(ctx, g.id).length() > 0
-                    || Prefs.isOwnedInLibrary(ctx, g.title))) continue;
+                    || History.matchesRemoteForGame(g, ownedSet, pcConflictKeys))) continue;
             todo.add(g);
         }
         return todo;

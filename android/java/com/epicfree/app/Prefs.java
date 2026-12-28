@@ -423,10 +423,15 @@ public final class Prefs {
 
     /** 该标题是否已经在 Epic 库里（按当前账号同步到的订单记录模糊匹配）。 */
     public static boolean isOwnedInLibrary(Context c, String title) {
+        return isOwnedInLibrary(c, title, "");
+    }
+
+    /** 带条目类型判断：extra / deal 会额外尝试保守的标题包含匹配，其余类型只做精确匹配。 */
+    public static boolean isOwnedInLibrary(Context c, String title, String kind) {
         if (title == null || title.length() == 0) return false;
         java.util.Set<String> set = ownedNormSet(c);
         if (set.isEmpty()) return false;
-        return History.matches(History.norm(title), set);
+        return History.matchesForKind(title, kind, set);
     }
 
     // ---------- 每个条目最近一次领取结果 / 未领取原因（按账号保存）----------

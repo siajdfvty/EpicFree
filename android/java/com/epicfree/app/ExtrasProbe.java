@@ -14,7 +14,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 隐藏 WebView 抓取器（与 EpicAutoClaim 的 WebFetcher + Js.bridgeFetch 一致）：
@@ -223,24 +225,52 @@ public final class ExtrasProbe {
                     Prefs.log(ctx, "接口提示：发行商/0 元促销接口暂时异常（" + res.salesErr + "）");
                 }
             }
-            if (!empty) {
-                out = res.games;
-            } else {
-                // 三个同源接口全部失败时脚本仍会回传一份合法 JSON（sales/mobile/extras 全为 null），
-                // 解析后是空列表而不是 null；这种情况必须按失败处理沿用缓存，不能拿空列表覆盖已有条目
+            if (!empty) out = new ArrayList<>(res.games);
+
+            // 三类数据来自不同子请求：某一类失败时只补该类缓存，不能因为另一类有结果就把整张缓存表丢掉。
+            boolean salesFailed = res == null || !res.salesErr.isEmpty() || hasErr(res, "0 元促销");
+            boolean mobileFailed = res == null || !res.mobileErr.isEmpty() || hasErr(res, "手游限免");
+            boolean extrasFailed = res == null || !res.extrasErr.isEmpty() || hasErr(res, "加码好礼");
+            int restored = 0;
+            if (empty || salesFailed || mobileFailed || extrasFailed) {
+                Set<String> have = new HashSet<>();
+                for (Game g : out) if (g != null && g.id != null && g.id.length() > 0) have.add(g.id);
                 for (Game g : cachedExtraGames(ctx)) {
-                    if (g == null) continue;
-                    if ("mobile".equals(g.kind)) out.add(g);
-                    else if (g.isCurrent()) out.add(g);
+                    if (g == null || g.id == null || g.id.length() == 0) continue;
+                    boolean mobile = g.id.startsWith("mobile:");
+                    boolean sale = g.id.startsWith("sale:");
+                    boolean extra = g.id.startsWith("extra:");
+                    boolean need = empty
+                            || (mobile && mobileFailed)
+                            || (sale && salesFailed)
+                            || (extra && extrasFailed);
+                    if (!need || have.contains(g.id)) continue;
+                    if (!mobile && !g.isCurrent()) continue;
+                    out.add(g);
+                    have.add(g.id);
+                    restored++;
                 }
+            }
+
+            if (empty) {
                 if (res == null) {
                     Prefs.log(ctx, "接口刷新失败，已沿用 " + out.size() + " 条手游/礼包/发行商缓存");
                 } else {
                     Prefs.log(ctx, "接口刷新返回为空（接口暂时异常），已沿用 " + out.size() + " 条手游/礼包/发行商缓存");
                 }
+            } else if (restored > 0) {
+                Prefs.log(ctx, "接口部分异常，已补回 " + restored + " 条手游/礼包/发行商缓存");
             }
         } catch (Throwable ignored) {}
         cb.onResult(out);
+    }
+
+    private static boolean hasErr(EpicApi.BridgeResult res, String prefix) {
+        if (res == null || res.errors == null) return false;
+        for (String e : res.errors) {
+            if (e != null && e.startsWith(prefix)) return true;
+        }
+        return false;
     }
 
     /** evaluateJavascript 返回的是「JSON 字符串字面量」，解回普通字符串。 */

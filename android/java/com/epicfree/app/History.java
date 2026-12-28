@@ -185,9 +185,24 @@ public final class History {
 
     // ---------------- 标题归一化 & 匹配 ----------------
 
+    /** 去掉当前周期手游标题末尾的平台标记（避免「Calico（Android）」对不上订单里的「Calico」）。 */
+    private static String stripPlatformSuffix(String s) {
+        if (s == null) return "";
+        String t = s.trim();
+        String lower = t.toLowerCase(Locale.ROOT);
+        String[] suffixes = {"（android）", "（ios）", "(android)", "(ios)"};
+        for (String suffix : suffixes) {
+            if (lower.endsWith(suffix)) {
+                return t.substring(0, t.length() - suffix.length()).trim();
+            }
+        }
+        return t;
+    }
+
     /** 小写、去重音、去标点、& → and、压缩空格，便于「Epic 订单里的名字」和「历史里的名字」模糊对上。 */
     public static String norm(String s) {
         if (s == null) return "";
+        s = stripPlatformSuffix(s);
         String x;
         try { x = Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", ""); }
         catch (Exception e) { x = s; }
@@ -236,6 +251,68 @@ public final class History {
             if (ntBase.equals(baseTitle(o))) return true;
         }
         return false;
+    }
+
+    /**
+     * extra / deal 条目的保守补充匹配：精确匹配失败后，仅当「完整条目名」按词边界包含在订单标题中才命中。
+     * 要求条目名足够长（≥10 字符，且至少 2 个词或 ≥14 字符），避免把基础游戏短标题误当成礼包 / DLC。
+     * 参数均需先经过 norm()。
+     */
+    public static boolean matchesLoose(String nt, Set<String> owned) {
+        if (nt == null || nt.length() < 10 || owned == null || owned.isEmpty()) return false;
+        int words = 1;
+        for (int i = 0; i < nt.length(); i++) if (nt.charAt(i) == ' ') words++;
+        if (words < 2 && nt.length() < 14) return false;
+        String needle = " " + nt + " ";
+        for (String o : owned) {
+            if (o == null || o.length() <= nt.length()) continue;
+            if ((" " + o + " ").contains(needle)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 按条目类型判断是否已在 Epic 库中：
+     * PC / 手游沿用精确匹配（手游标题的平台后缀已在 norm 中去掉）；
+     * extra / deal 额外允许保守的「订单标题包含完整条目名」匹配，仅用于主页 / 同步对账，不进历史页。
+     */
+    public static boolean matchesForKind(String title, String kind, Set<String> owned) {
+        String nt = norm(title);
+        if (matches(nt, owned)) return true;
+        return ("extra".equals(kind) || "deal".equals(kind)) && matchesLoose(nt, owned);
+    }
+
+    /** 同名歧义比较键：忽略平台后缀与版本后缀后的标题，用来判断当期是否同时存在 PC 与手游条目。 */
+    public static String conflictKey(String title) {
+        String n = norm(title);
+        String b = baseTitle(n);
+        return b.length() > 0 ? b : n;
+    }
+
+    /** 当前列表里 PC 条目的比较键集合（用于同名 PC / 手游歧义保护）。 */
+    public static Set<String> pcConflictKeys(List<Game> games) {
+        Set<String> keys = new HashSet<>();
+        if (games == null) return keys;
+        for (Game g : games) {
+            if (g == null || !g.isPc()) continue;
+            String k = conflictKey(g.title);
+            if (k.length() > 0) keys.add(k);
+        }
+        return keys;
+    }
+
+    /**
+     * 按条目判断远程订单标题匹配（已入库）：
+     * 手游条目若当前列表同时存在同名 PC 条目，则不靠订单标题猜（只认本机 claimedStatus），避免把安卓版误标已入库并跳过；
+     * 其余沿用 matchesForKind（PC / 手游严格匹配，extra / deal 保守包含匹配）。
+     */
+    public static boolean matchesRemoteForGame(Game g, Set<String> owned, Set<String> pcConflictKeys) {
+        if (g == null) return false;
+        if ("mobile".equals(g.kind) && pcConflictKeys != null && !pcConflictKeys.isEmpty()
+                && pcConflictKeys.contains(conflictKey(g.title))) {
+            return false;
+        }
+        return matchesForKind(g.title, g.kind, owned);
     }
 
     /** 某毫秒时间在指定时区的年份 */

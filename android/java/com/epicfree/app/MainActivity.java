@@ -715,7 +715,7 @@ public class MainActivity extends Activity {
             Web.setupHidden(probeWeb, this);
         }
         probe = new ExtrasProbe(this, probeWeb, list -> {
-            synchronized (lock) { exRes[0] = list == null ? new ArrayList<>() : list; exDone[0] = true; }
+            synchronized (lock) { exRes[0] = list; exDone[0] = true; }
             runOnUiThread(tryDeliver);
         });
         probe.start();
@@ -844,6 +844,7 @@ public class MainActivity extends Activity {
         final JSONObject claimedMap = logged ? Prefs.getClaimed(this) : new JSONObject();
         final JSONObject resultsMap = logged ? Prefs.getGameResults(this) : new JSONObject();
         final Set<String> ownedSet = logged ? Prefs.ownedNormSet(this) : new HashSet<>();
+        final Set<String> pcConflictKeys = logged ? History.pcConflictKeys(games) : new HashSet<>();
         int nPc = 0, nMobile = 0, nExtra = 0, nDeal = 0;
         for (Game g : games) {
             boolean cur = g.isCurrent();
@@ -889,7 +890,7 @@ public class MainActivity extends Activity {
             JSONObject claimedRow = logged ? claimedMap.optJSONObject(g.id) : null;
             String st = claimedRow == null ? "" : claimedRow.optString("st", "");   // 未登录不显示上一个账号的「已领取」
             final boolean owned = cur && logged && (st.length() > 0
-                    || History.matches(History.norm(g.title), ownedSet));
+                    || History.matchesRemoteForGame(g, ownedSet, pcConflictKeys));
             // 地区不可领只在登录后识别并显示（未登录不预判）；PC 周免仅提示「可能不可领」，按商店页实际状态识别
             final boolean blocked = cur && logged && g.hardRegionBlocked();
 

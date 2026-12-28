@@ -180,11 +180,13 @@ public final class LibrarySync {
                 if (n.length() > 0) norm.add(n);
             }
             Prefs.setOwnedTitles(ctx, sb.toString(), titles.size());
+            Set<String> pcConflictKeys = History.pcConflictKeys(Game.listFromJson(Prefs.getGamesJson(ctx)));
+            if (focus != null) pcConflictKeys.addAll(History.pcConflictKeys(focus));
             int matched = 0;
             if (focus != null) {
                 for (Game g : focus) {
                     if (g == null || g.title == null || g.id == null || g.id.length() == 0) continue;
-                    if (History.matches(History.norm(g.title), norm)) {
+                    if (History.matchesRemoteForGame(g, norm, pcConflictKeys)) {
                         Prefs.markClaimed(ctx, g.id, g.title, "existed");
                         matched++;
                     }
