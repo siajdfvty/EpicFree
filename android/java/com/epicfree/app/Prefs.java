@@ -83,6 +83,8 @@ public final class Prefs {
     public static synchronized java.util.List<Game> mergeAndSaveGames(Context c, java.util.List<Game> pc, java.util.List<Game> extras) {
         java.util.List<Game> merged = Game.merge(pc, extras, Game.listFromJson(getGamesJson(c)));
         sp(c).edit().putString("games", Game.listToJson(merged)).putLong("gamesAt", System.currentTimeMillis()).apply();
+        // 每次刷新/合并都把 PC 周免、安卓手游写入本地历史归档，换期后仍留在历史限免页
+        History.archive(c, merged);
         return merged;
     }
 

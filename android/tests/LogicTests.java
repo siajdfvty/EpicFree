@@ -155,6 +155,7 @@ public final class LogicTests {
 
         testAccountAndClaimPrefs();
         testPlaceholderAccounts();
+        testHistoryArchive();
         Prefs.useTestPreferencesForTests(null);
 
         System.out.println("RESULT passed=" + passed + " failed=" + failed);
@@ -439,6 +440,115 @@ public final class LogicTests {
         eq("有快照占位账号：新账号名 Charlie", Prefs.getCurrentAccountName(null), "Charlie");
         eq("有快照占位账号：pending 已清理", Prefs.getPendingAccount(null), "");
         check("有快照占位账号：旧快照仍归原占位账号", Prefs.getCookieSnapshot(null, ph).length() > 0);
+    }
+
+    private static void testHistoryArchive() {
+        System.out.println("== 历史限免本地自动归档 ==");
+        resetPrefs();
+        long now = System.currentTimeMillis();
+        long day = 24L * 3600 * 1000;
+
+        Game pc = game("pc", "Monument Valley 3");
+        pc.startMs = now - 20 * day;
+        pc.endMs = now - 13 * day;
+        pc.image = "https://img/mv3.jpg";
+        pc.url = "https://store.epicgames.com/p/mv3";
+        Game mob = game("mobile", "Calico（Android）");
+        mob.startMs = now - day;
+        mob.endMs = now + 6 * day;
+        mob.image = "https://img/calico.jpg";
+        mob.url = "https://store.epicgames.com/p/calico";
+        Game extra = game("extra", "World of Tanks Bonus Pack");
+        extra.startMs = now - day;
+        extra.endMs = now + day;
+        Game deal = game("deal", "Some Deal");
+        deal.startMs = now - day;
+        deal.endMs = now + day;
+        Game future = game("pc", "Mystery Game 14");
+        future.startMs = now + day;
+        future.endMs = now + 7 * day;
+
+        eq("归档：只记已开始的 PC/手游", History.archive(null, Arrays.asList(pc, mob, extra, deal, future)), 2);
+        List<History.Item> arc = History.loadArchive(null);
+        eq("归档：共 2 条", arc.size(), 2);
+        check("归档：PC 标题/URL/图片保留", arc.get(0).title.equals("Monument Valley 3")
+                && arc.get(0).url.equals(pc.url) && arc.get(0).img.equals(pc.image) && arc.get(0).kind == 0);
+        check("归档：手游 kind=1", arc.get(1).title.equals("Calico（Android）") && arc.get(1).kind == 1);
+        eq("归档：重复归档不新增", History.archive(null, Arrays.asList(pc, mob)), 0);
+        eq("归档：重复后仍 2 条", History.archiveCount(null), 2);
+
+        Game mobNextDay = game("mobile", "Calico（Android）");
+        mobNextDay.startMs = mob.startMs + day;
+        mobNextDay.endMs = mob.endMs + day;
+        eq("归档：同标题同档期不重复", History.archive(null, Arrays.asList(mobNextDay)), 0);
+
+        Game pcAgain = game("pc", "Monument Valley 3");
+        pcAgain.startMs = pc.startMs + 10 * day;
+        pcAgain.endMs = pc.endMs + 10 * day;
+        eq("归档：同标题换期算新条目", History.archive(null, Arrays.asList(pcAgain)), 1);
+        eq("归档：换期后 3 条", History.archiveCount(null), 3);
+
+        Game sameTitlePc = game("pc", "Calico（Android）");
+        sameTitlePc.startMs = mob.startMs;
+        sameTitlePc.endMs = mob.endMs;
+        eq("归档：同标题不同类别分开", History.archive(null, Arrays.asList(sameTitlePc)), 1);
+        eq("归档：分类后 4 条", History.archiveCount(null), 4);
+
+        // 刷新合并联动：换期后旧条目仍在归档里
+        resetPrefs();
+        Game week1 = game("pc", "Week One Game");
+        week1.startMs = now - 8 * day;
+        week1.endMs = now - day;
+        week1.image = "img1";
+        week1.url = "url1";
+        Prefs.mergeAndSaveGames(null, Arrays.asList(week1), null);
+        eq("刷新合并：归档写入当期 PC", History.archiveCount(null), 1);
+        Game week2 = game("pc", "Week Two Game");
+        week2.startMs = now - 3600_000L;
+        week2.endMs = now + 6 * day;
+        week2.image = "img2";
+        week2.url = "url2";
+        Prefs.mergeAndSaveGames(null, Arrays.asList(week2), null);
+        List<History.Item> after = History.loadArchive(null);
+        eq("换期刷新：归档保留旧条目并新增新条目", after.size(), 2);
+        boolean hasOld = false, hasNew = false;
+        for (History.Item it : after) {
+            if (it.title.equals("Week One Game")) hasOld = true;
+            if (it.title.equals("Week Two Game")) hasNew = true;
+        }
+        check("换期后归档仍含旧游戏", hasOld);
+        check("换期后归档含新游戏", hasNew);
+
+        // 内置 + 本地归档三路合并：同一条只补字段，不重复、不覆盖原档期
+        List<History.Item> base = new ArrayList<>();
+        History.Item bundled = new History.Item();
+        bundled.title = "Control";
+        bundled.startMs = now;
+        bundled.endMs = now + 7 * day;
+        base.add(bundled);
+        History.Item archSame = new History.Item();
+        archSame.title = "Control";
+        archSame.startMs = now + day;
+        archSame.endMs = now + 8 * day;
+        archSame.img = "arc.jpg";
+        archSame.url = "arc-url";
+        archSame.kind = 0;
+        History.Item archNew = new History.Item();
+        archNew.title = "New Mobile Game（Android）";
+        archNew.startMs = now - 2 * day;
+        archNew.endMs = now + 5 * day;
+        archNew.img = "new.jpg";
+        archNew.url = "new-url";
+        archNew.kind = 1;
+        History.mergeArchivedInto(base, Arrays.asList(archSame, archNew));
+        eq("三路合并：内置同条目不重复", base.size(), 2);
+        check("三路合并：补全空 URL/封面", base.get(0).url.equals("arc-url") && base.get(0).img.equals("arc.jpg"));
+        check("三路合并：原档期不被归档覆盖", base.get(0).startMs == now && base.get(0).endMs == now + 7 * day);
+        check("三路合并：归档新条目保留类别", base.get(1).title.equals("New Mobile Game（Android）") && base.get(1).kind == 1);
+
+        // 归档是全局的，不随账号清空删除
+        Prefs.clearAllAccounts(null);
+        eq("清空账号：本地归档保留", History.archiveCount(null), 2);
     }
 
     private static FakePrefs resetPrefs() {
