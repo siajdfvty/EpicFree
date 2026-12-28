@@ -7,8 +7,8 @@ param(
     [string]$Jdk       = $env:JAVA_HOME,
     [string]$OutDir    = (Split-Path -Parent $PSScriptRoot),
     [string]$AppName   = "Epic喜加一",
-    [int]$VersionCode  = 5,
-    [string]$VersionName = "1.4"
+    [int]$VersionCode  = 16,
+    [string]$VersionName = "1.6"
 )
 
 $ErrorActionPreference = "Stop"

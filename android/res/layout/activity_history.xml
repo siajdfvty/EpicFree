@@ -173,10 +173,4 @@
             android:textSize="13sp"
             android:visibility="gone" />
     </FrameLayout>
-
-    <!-- 同步用：藏在页面里的 1dp WebView（带登录 Cookie，在 accounts.epicgames.com 页面里读订单记录） -->
-    <WebView
-        android:id="@+id/histWeb"
-        android:layout_width="1dp"
-        android:layout_height="1dp" />
 </LinearLayout>

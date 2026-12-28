@@ -1,125 +1,151 @@
 /*
- * Epic 喜加一 — 「安卓手游喜加一」+「其他限免礼包」探测脚本
- * 由 ExtrasProbe 注入到隐藏的 store.epicgames.com 免费游戏页（同源环境），
- * 在页面里 fetch 两个接口并把结果放到 window.__efProbe：
- *   1) egs-platform-service discover/home（platform=android）→ 本周移动端免费游戏（type=freeGame）
- *   2) storefrontDiscover GraphQL（free-games 布局）→ 「Epic 加码好礼」等限时免费礼包 / 附加内容
- * 注意：直接原生 HTTP 会被 Epic 的 WAF 拦（403），在 WebView 真实页面环境里 fetch 才能通过。
+ * Epic 喜加一 — 隐藏 WebView 同源抓取脚本
+ * 逻辑与 EpicAutoClaim 的 Js.bridgeFetch 完全一致，由 ExtrasProbe 注入到
+ * store.epicgames.com/en-US/free-games（同源环境）里执行：
+ *   1) 0 元促销 GraphQL searchStore(onSale + priceRange [0,0])：CN / US / HK 三口径合并
+ *   2) 手游限免 discover/home：US / CN 两口径合并（platform=android）
+ *   3) Epic 加码好礼 epic-extras 活动页 HTML 内嵌的 React Query 数据
+ * 结果压短写入 window.__eac_result，由原生每 800ms 轮询读取。
+ * 说明：__SALES_BODY__ 会在 Java 端替换成 EpicApi.salesBodyLiteral()。
  */
-(function () {
-  if (window.__efProbeStart) return;
-
-  function tf(u, ms) {
-    var ac = new AbortController();
-    var to = setTimeout(function () { try { ac.abort(); } catch (e) {} }, ms || 12000);
-    return fetch(u, { signal: ac.signal }).then(function (r) { clearTimeout(to); return r; },
-      function (e) { clearTimeout(to); throw e; });
-  }
-
-  window.__efProbeStart = function () {
-    if (window.__efProbe && !window.__efProbe.done) return 'running';
-    var P = window.__efProbe = { done: false, mobileOk: false, extrasOk: false, mobile: [], extras: [], merr: '', eerr: '' };
-    (async function () {
-      try {
-        // ---- 1) 安卓手游每周喜加一 ----
-        try {
-          var r = await tf('https://egs-platform-service.store.epicgames.com/api/v2/public/discover/home?count=10&country=CN&locale=zh-CN&platform=android&start=0&store=EGS', 12000);
-          if (!r.ok) throw new Error('HTTP ' + r.status);
-          var j = await r.json();
-          var mods = (j && j.data) || [];
-          var mseen = {};
-          for (var i = 0; i < mods.length; i++) {
-            var m = mods[i];
-            if (!m || m.type !== 'freeGame' || !m.offers) continue;
-            for (var k = 0; k < m.offers.length; k++) {
-              var o = m.offers[k], c = (o && o.content) || {};
-              var ps = c.purchase || [], claim = null, paid = null;
-              for (var p = 0; p < ps.length; p++) {
-                var pu = ps[p]; if (!pu) continue;
-                var price0 = pu.price && Number(pu.price.decimalPrice) === 0;
-                var disc = pu.discount && String(pu.discount.discountAmountDisplay || '') === '-100%';
-                if (pu.purchaseType === 'Claim' && (price0 || disc)) { if (!claim) claim = pu; }
-                if (pu.purchaseType === 'Purchase' && !paid) paid = pu;
-              }
-              if (!claim) continue;
-              var s2 = (c.mapping && c.mapping.slug) || '';
-              var oid = String(o.offerId || c.catalogItemId || s2);
-              if (!s2 || mseen[oid]) continue;
-              mseen[oid] = 1;
-              var media = c.media || {};
-              var img = (media.card16x9 && media.card16x9.imageSrc)
-                || (media.card3x4 && media.card3x4.imageSrc)
-                || (media.coverImage && media.coverImage.imageSrc) || '';
-              var end = claim.discount && claim.discount.discountEndDate ? Date.parse(claim.discount.discountEndDate) : 0;
-              var pr = paid && paid.price ? Number(paid.price.decimalPrice || 0) : 0;
-              var cur = (paid && paid.price && paid.price.currencyCode) || 'CNY';
-              var sandbox = String(o.sandboxId || '');
-              var direct = sandbox ? ('https://store.epicgames.com/purchase?offers=1-' + sandbox + '-' + oid) : '';
-              P.mobile.push({
-                id: oid, title: c.title || '', slug: s2, img: img, price: pr, cur: cur,
-                end: end, direct: direct, url: 'https://store.epicgames.com/zh-CN/p/' + s2
-              });
-            }
-          }
-          P.mobileOk = true;
-        } catch (e) { P.merr = String((e && e.message) || e); }
-
-        // ---- 2) 其他限免：商店免费页的「Epic 加码好礼」礼包 / 附加内容 ----
-        try {
-          var html = '';
-          try { html = await (await tf('/zh-CN/free-games', 12000)).text(); } catch (e0) {}
-          var mm = html.match(/storefrontDiscover[\s\S]{0,260}?"([a-f0-9]{64})"/);
-          var hash = mm ? mm[1] : 'aed7a7d1ba0945df842b06cb8b42d5d2cad76d8b4dec51dfb294d7c18047960d';
-          var vars = JSON.stringify({ country: 'CN', layoutSlug: 'free-games', layoutType: 'discover', locale: 'zh-CN' });
-          var gurl = '/graphql?operationName=storefrontDiscover&variables=' + encodeURIComponent(vars)
-            + '&extensions=' + encodeURIComponent(JSON.stringify({ persistedQuery: { version: 1, sha256Hash: hash } }));
-          var r2 = await tf(gurl, 12000);
-          if (!r2.ok) throw new Error('HTTP ' + r2.status);
-          var g = await r2.json();
-          var layout = g && g.data && g.data.Storefront && g.data.Storefront.discoverLayout;
-          var seen = {};
-          function pickImg(o2) {
-            var imgs = o2.keyImages || [], want = ['OfferImageWide', 'OfferImageTall', 'Thumbnail'];
-            for (var w = 0; w < want.length; w++) {
-              for (var q = 0; q < imgs.length; q++) {
-                if (imgs[q] && imgs[q].type === want[w] && imgs[q].url) return imgs[q].url;
-              }
-            }
-            return '';
-          }
-          function addOffers(list) {
-            for (var q = 0; q < (list || []).length; q++) {
-              var wrap = list[q]; if (!wrap) continue;
-              var o2 = wrap.offer || wrap;   // brandedList 里的元素是 {namespace,id,offer:{...}} 包装
-              var maps = o2.offerMappings || [], nsm = (o2.catalogNs && o2.catalogNs.mappings) || [];
-              var slug = (maps[0] && maps[0].pageSlug) || (nsm[0] && nsm[0].pageSlug) || o2.urlSlug || '';
-              if (!slug || seen[o2.id]) continue;
-              var cats = [], cs = o2.categories || [];
-              for (var c2 = 0; c2 < cs.length; c2++) { if (cs[c2] && cs[c2].path) cats.push(cs[c2].path); }
-              // 只要礼包 / DLC / 附加内容（免费本体不算限时活动）
-              if (cats.join(',').indexOf('addons') < 0) continue;
-              seen[o2.id] = 1;
-              var bl = o2.countriesBlacklist || [];
-              P.extras.push({
-                id: String(o2.id), title: o2.title || '', slug: slug, img: pickImg(o2),
-                blocked: bl.indexOf('CN') >= 0,
-                eff: o2.effectiveDate ? Date.parse(o2.effectiveDate) : 0
-              });
-            }
-          }
-          function scan(ms) {
-            for (var q = 0; q < (ms || []).length; q++) {
-              var m2 = ms[q]; if (!m2) continue;
-              if (m2.type === 'brandedList' && m2.offers) addOffers(m2.offers);
-              if (m2.modules) scan(m2.modules);
-              if (m2.content) scan(m2.content);
-            }
-          }
-          if (layout) scan(layout.modules);
-          P.extrasOk = true;
-        } catch (e) { P.eerr = String((e && e.message) || e); }
-      } finally { P.done = true; }
-    })();
-    return 'started';
-  };
-})();
+(function(){try{
+window.__eac_result='';window.__eac_dbg='start';
+(async function(){
+var out={sales:null,salesErr:'',mobile:null,mobileErr:'',extras:null,extrasErr:'',extrasEnd:''};
+try{
+var sb=JSON.parse(__SALES_BODY__);
+var cmpEl=function(e){
+var tp=(e.price&&e.price.totalPrice)||{};
+var fmt=(tp.fmtPrice&&tp.fmtPrice.originalPrice)||'';
+var lo=(e.price&&e.price.lineOffers&&e.price.lineOffers[0])||{};
+var rules=lo.appliedRules||[];
+var po=[];
+var pg=(e.promotions&&e.promotions.promotionalOffers)||[];
+for(var i1=0;i1<pg.length;i1++){
+var ofs=(pg[i1]&&pg[i1].promotionalOffers)||[];
+for(var i2=0;i2<ofs.length;i2++){
+var x=ofs[i2]||{};var ds=x.discountSetting||{};
+var pct=(typeof ds.discountPercentage==='number')?ds.discountPercentage:-1;
+po.push([x.startDate||'',x.endDate||'',pct]);
+}
+}
+var om=[];var oms=e.offerMappings||[];
+for(var i3=0;i3<oms.length;i3++){var m1=oms[i3]||{};om.push({pageSlug:m1.pageSlug||'',pageType:m1.pageType||''});}
+var cm=[];var cms=((e.catalogNs||{}).mappings)||[];
+for(var i4=0;i4<cms.length;i4++){var m2=cms[i4]||{};cm.push({pageSlug:m2.pageSlug||'',pageType:m2.pageType||''});}
+var ki=[];var kis=e.keyImages||[];
+for(var i5=0;i5<kis.length;i5++){var k1=kis[i5]||{};ki.push({type:k1.type||'',url:k1.url||''});}
+return {t:e.title||'',d:e.description||'',o:e.offerType||'',ps:e.productSlug||'',om:om,cm:cm,ki:ki,dp:(tp.discountPrice===undefined||tp.discountPrice===null)?null:tp.discountPrice,op:tp.originalPrice||0,cur:tp.currencyCode||'',fmt:fmt,re:(rules[0]&&rules[0].endDate)||'',po:po};
+};
+var ckOf=function(e){var om=e.offerMappings||[];for(var a=0;a<om.length;a++){if(om[a]&&om[a].pageSlug)return 'm:'+om[a].pageSlug;}var cm=((e.catalogNs||{}).mappings)||[];for(var b=0;b<cm.length;b++){if(cm[b]&&cm[b].pageSlug)return 'c:'+cm[b].pageSlug;}if(e.productSlug)return 'p:'+e.productSlug;return 'u:'+(e.urlSlug||e.title||'');};
+var gq=async function(country){
+try{
+var bb=JSON.parse(JSON.stringify(sb));bb.variables.country=country;
+var rr=await fetch('https://store.epicgames.com/graphql',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(bb)});
+if(rr.status!==200)return {err:'HTTP '+rr.status};
+var j=await rr.json();
+var ss=j&&j.data&&j.data.Catalog&&j.data.Catalog.searchStore;
+if(!ss||!ss.elements)return {err:'返回格式异常'};
+return {els:ss.elements};
+}catch(e){return {err:String(e)};}
+};
+var gr=await Promise.all([gq(sb.variables.country||'CN'),gq('US'),gq('HK')]);
+if(gr[0].els||gr[1].els||gr[2].els){
+var cnOk=!!gr[0].els;var seenS={};var merged=[];
+var addR=function(arr,isCN){if(!arr)return;for(var z=0;z<arr.length;z++){var e=arr[z];var k=ckOf(e);if(seenS[k])continue;seenS[k]=1;var it=cmpEl(e);it.cn=(isCN||!cnOk)?1:0;merged.push(it);}};
+addR(gr[0].els,true);addR(gr[1].els,false);addR(gr[2].els,false);
+out.sales=merged;
+}else{out.salesErr=gr[0].err||'获取失败';}
+}catch(e){out.salesErr=String(e);}
+window.__eac_dbg='sales done';
+try{
+var mget=async function(country){
+try{
+var r2=await fetch('https://egs-platform-service.store.epicgames.com/api/v2/public/discover/home?count=10&country='+country+'&locale=en&platform=android&start=0&store=EGS',{credentials:'omit'});
+if(r2.status!==200)return {err:'HTTP '+r2.status};
+var j2=await r2.json();
+var arr=[];
+var mods=(j2&&j2.data)||[];
+for(var a=0;a<mods.length;a++){
+var md0=mods[a]||{};
+if(md0.type!=='freeGame'||!md0.offers){continue;}
+for(var b=0;b<md0.offers.length;b++){
+var o=md0.offers[b]||{};
+if(!o.content){continue;}
+var c=o.content;
+var mapping=c.mapping||{};
+var media=c.media||{};
+var wide=media.card16x9||{};
+var icon=media.appIcon||{};
+var ps=[];var cp=c.purchase||[];
+for(var d=0;d<cp.length;d++){
+var p=cp[d]||{};var disc=p.discount||{};
+ps.push({purchaseType:p.purchaseType||'',purchaseStateEffectiveDate:p.purchaseStateEffectiveDate||'',discount:{discountEndDate:disc.discountEndDate||''}});
+}
+arr.push({content:{title:c.title||'',mapping:{slug:mapping.slug||''},media:{card16x9:{imageSrc:wide.imageSrc||''},appIcon:{imageSrc:icon.imageSrc||''}},purchase:ps}});
+}
+}
+return {list:arr};
+}catch(e){return {err:String(e)};}
+};
+var mr=await Promise.all([mget('US'),mget('CN')]);
+if(mr[0].list||mr[1].list){
+var cl=mr[1].list||[];var cset={};
+for(var q1=0;q1<cl.length;q1++){var sl1=((cl[q1].content||{}).mapping||{}).slug||'';if(sl1)cset[sl1]=1;}
+var cnOkM=!!mr[1].list;var seenM={};var mout=[];
+var addM=function(arr){if(!arr)return;for(var z=0;z<arr.length;z++){var it=arr[z];var sl=((it.content||{}).mapping||{}).slug||('t:'+((it.content||{}).title||''));if(seenM[sl])continue;seenM[sl]=1;it.cn=(!cnOkM||cset[sl])?1:0;mout.push(it);}};
+addM(mr[0].list);addM(cl);
+out.mobile=mout;
+}else{out.mobileErr=mr[0].err||'获取失败';}
+}catch(e){out.mobileErr=String(e);}
+window.__eac_dbg='mobile done';
+try{
+var r3=await fetch('/zh-CN/sales-and-specials/epic-extras?lang=zh-CN',{credentials:'include'});
+if(r3.status===200){
+var ht=await r3.text();
+var exk='window.__REACT_QUERY_INITIAL_QUERIES__ = ';
+var exi=ht.indexOf(exk);
+if(exi<0){out.extrasErr='页面数据缺失';}else{
+var exs=exi+exk.length;var exd=0;var exin=false;var exesc=false;var exe=-1;
+for(var ep=exs;ep<ht.length;ep++){var ech=ht.charAt(ep);
+if(exin){if(exesc){exesc=false;}else if(ech==='\\'){exesc=true;}else if(ech==='"'){exin=false;}continue;}
+if(ech==='"'){exin=true;continue;}
+if(ech==='{'||ech==='['){exd++;}else if(ech==='}'||ech===']'){exd--;if(exd===0){exe=ep+1;break;}}
+}
+if(exe<0){out.extrasErr='数据截断';}else{
+var exj=JSON.parse(ht.slice(exs,exe));
+var exl=[];var exend='';var exqs=exj.queries||[];
+for(var qi=0;qi<exqs.length;qi++){
+var qd=exqs[qi]&&exqs[qi].state&&exqs[qi].state.data;
+if(!qd||!qd.Storefront)continue;
+var qdl=qd.Storefront.discoverLayout;if(!qdl)continue;
+var qms=qdl.modules||[];
+for(var mi=0;mi<qms.length;mi++){
+var qm=qms[mi]||{};
+if(qm.type==='PageHeader'&&!exend&&qm.description){exend=String(qm.description);}
+var qos=qm.offers||[];
+for(var oi=0;oi<qos.length;oi++){
+var eo=(qos[oi]&&qos[oi].offer)||qos[oi];if(!eo||!eo.title)continue;
+var eom=eo.offerMappings||[];var eos='';
+for(var ea=0;ea<eom.length;ea++){if(eom[ea]&&eom[ea].pageSlug){eos=eom[ea].pageSlug;break;}}
+var ecm=((eo.catalogNs||{}).mappings)||[];var ecs='';
+for(var eb=0;eb<ecm.length;eb++){if(ecm[eb]&&ecm[eb].pageSlug){ecs=ecm[eb].pageSlug;break;}}
+var eki=[];var ekis=eo.keyImages||[];
+for(var ec=0;ec<ekis.length;ec++){var ek=ekis[ec]||{};eki.push({type:ek.type||'',url:ek.url||''});}
+var ecb=[];var ecbs=eo.countriesBlacklist||[];
+for(var ed=0;ed<ecbs.length;ed++){ecb.push(String(ecbs[ed]));}
+exl.push({t:eo.title||'',d:eo.description||'',slug:eos||eo.urlSlug||'',cm:ecs,ki:eki,cb:ecb});
+}
+}
+}
+out.extras=exl;out.extrasEnd=exend;
+}
+}
+}else{out.extrasErr='HTTP '+r3.status;}
+}catch(e){out.extrasErr=String(e);}
+window.__eac_dbg='extras done';
+window.__eac_dbg='done';
+window.__eac_result=JSON.stringify(out);
+})().catch(function(err){window.__eac_dbg='async:'+err;window.__eac_result=JSON.stringify({sales:null,salesErr:'脚本异常 '+err,mobile:null,mobileErr:'脚本异常 '+err,extras:null,extrasErr:'脚本异常 '+err});});
+return 'started';
+}catch(e){window.__eac_dbg='outer:'+e;return 'err:'+e;}})()

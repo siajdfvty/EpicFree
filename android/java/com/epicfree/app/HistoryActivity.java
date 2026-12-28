@@ -1,7 +1,9 @@
 package com.epicfree.app;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,6 +23,7 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -37,14 +40,17 @@ import java.util.TimeZone;
  * 在页面里读订单历史接口（ajaxGetOrderHistory），把买过/领过的游戏名存下来用于判断「哪些没接住」。
  */
 public class HistoryActivity extends Activity {
-    private static final String SYNC_URL = "https://accounts.epicgames.com/account/transactions/purchases";
     private static final int F_ALL = 0, F_MISS = 1, F_OWN = 2;
     private static final long SYNC_TIMEOUT_MS = 80_000;
+    /** 历史限免页的实时免费列表固定每 6 小时刷新一次（打开页面时若已过间隔才请求网络） */
+    private static final long LIVE_REFRESH_MS = 6L * 3600 * 1000;
+    private static final long LIVE_RETRY_MS = 60_000L;   // 上次刷新失败后至少隔 60 秒再自动重试
 
     private ListView list;
     private TextView tvSummary, tvMiss, tvSyncInfo, tvEmpty, btnSync;
     private final TextView[] filters = new TextView[3];
     private WebView syncWeb;
+    private WebView pendingDestroySyncWeb;
     private final Handler H = new Handler(Looper.getMainLooper());
 
     private final List<History.Item> all = new ArrayList<>();
@@ -54,8 +60,11 @@ public class HistoryActivity extends Activity {
     private int filter = F_ALL;
     private boolean syncing = false;
     private boolean destroyed = false;
+    private boolean firstResume = true;
     private long syncStartAt = 0;
     private boolean synced = false;
+    private boolean liveRefreshing = false;
+    private long liveFailedAt = 0;
 
     private final SimpleDateFormat monthFmt = new SimpleDateFormat("yyyy年M月", Locale.CHINA);
     private final SimpleDateFormat dayFmt = new SimpleDateFormat("MM.dd", Locale.CHINA);
@@ -84,43 +93,94 @@ public class HistoryActivity extends Activity {
         findViewById(R.id.btnHistBack).setOnClickListener(v -> finish());
         list.setAdapter(adapter);
 
-        syncWeb = findViewById(R.id.histWeb);
-        Web.setup(syncWeb, this);
-        syncWeb.setWebViewClient(new WebViewClient() {
+        reloadData();
+        refreshLiveIfDue(false);
+    }
+
+    /** 同步用的隐藏 WebView 只在点「同步我的 Epic 库」时创建，平时不常驻。 */
+    private void ensureSyncWeb() {
+        if (syncWeb != null) return;
+        WebView w = new WebView(this);
+        w.setLayoutParams(new android.view.ViewGroup.LayoutParams(1080, 1920));
+        Web.setupHidden(w, this);
+        w.setWebChromeClient(new Web.BaseChrome());
+        w.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return request.getUrl() == null || !Web.allowUrl(request.getUrl().toString());
+            }
+
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                return Web.blockHiddenResource(request);
             }
 
             @Override public void onPageFinished(WebView view, String url) {
                 if (!syncing || destroyed) return;
                 try { CookieManager.getInstance().flush(); } catch (Exception ignored) {}
-                if (url != null && url.contains("accounts.epicgames.com")) {
+                // 只有真正落在 accounts 的订单页才注入订单脚本。
+                // 不能再用 url.contains("accounts.epicgames.com")：/id/login 的地址里带着 redirect_uri 参数，
+                // 同样包含 accounts.epicgames.com，会在登录跳转页就提前请求订单接口，被挡成 403 报「没有权限读订单」。
+                Uri u = url == null ? null : Uri.parse(url);
+                String host = (u == null || u.getHost() == null) ? "" : u.getHost().toLowerCase(Locale.US);
+                String path = (u == null || u.getPath() == null) ? "" : u.getPath();
+                if (host.equals("accounts.epicgames.com") && path.startsWith("/account/")) {
                     tvSyncInfo.setText("正在读取订单记录…");
                     H.postDelayed(HistoryActivity.this::injectSyncJs, 700);
-                } else if (url != null && url.contains("/id/login")) {
+                } else if (path.contains("/id/login")) {
+                    // 登录跳转页：SSO 会自动把页面带到 accounts.epicgames.com 的订单页，这里只等待，超时由 syncTimeout 兜底
                     tvSyncInfo.setText("正在确认登录状态…");
                 }
             }
         });
+        syncWeb = w;
+    }
 
-        reloadData();
-        refreshLive();
+    private void recycleSyncWeb() {
+        final WebView old = syncWeb;
+        syncWeb = null;
+        if (old == null) return;
+        pendingDestroySyncWeb = old;
+        try { old.stopLoading(); } catch (Exception ignored) {}
+        H.postDelayed(() -> {
+            if (pendingDestroySyncWeb == old) {
+                pendingDestroySyncWeb = null;
+                try { old.destroy(); } catch (Exception ignored) {}
+            }
+        }, 120);
     }
 
     // ---------------- 数据 ----------------
 
-    /** 顺手刷新一下当期免费列表，让「本周」这一条和 Epic 实时一致（失败就用缓存）。 */
-    private void refreshLive() {
+    /**
+     * 顺手刷新一下当期免费列表，让「本周」这一条和 Epic 实时一致（失败就用缓存）。
+     * 按固定 6 小时间隔刷新；失败不更新时间戳，失败后隔 60 秒才允许再次自动重试。
+     */
+    private void refreshLiveIfDue(boolean force) {
+        if (destroyed || liveRefreshing) return;
+        long now = System.currentTimeMillis();
+        long last = Prefs.getHistoryLiveAt(this);
+        if (!force && last > 0 && now - last < LIVE_REFRESH_MS) return;
+        if (!force && liveFailedAt > 0 && now - liveFailedAt < LIVE_RETRY_MS) return;
+        liveRefreshing = true;
         new Thread(() -> {
+            boolean ok = false;
             try {
                 List<Game> l = EpicApi.fetchFreeGames(15000);
                 if (l != null && !l.isEmpty()) {
                     // 只刷新电脑版，保留缓存里的安卓手游 / 其他限免条目
                     List<Game> cached = Game.listFromJson(Prefs.getGamesJson(this));
                     Prefs.setGamesJson(this, Game.listToJson(Game.merge(l, null, cached)));
+                    Prefs.setHistoryLiveAt(this, System.currentTimeMillis());
+                    ok = true;
                     runOnUiThread(() -> { if (!destroyed) reloadData(); });
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            } finally {
+                final boolean success = ok;
+                runOnUiThread(() -> {
+                    liveRefreshing = false;
+                    if (!success) liveFailedAt = System.currentTimeMillis();
+                });
+            }
         }, "epicfree-hist-live").start();
     }
 
@@ -220,7 +280,10 @@ public class HistoryActivity extends Activity {
         syncStartAt = System.currentTimeMillis();
         btnSync.setEnabled(false);
         tvSyncInfo.setText("正在同步 Epic 库… 正在打开账号订单页");
-        try { syncWeb.loadUrl(SYNC_URL); } catch (Exception e) { syncFailed("打不开账号页面：" + e.getMessage()); return; }
+        try {
+            ensureSyncWeb();
+            syncWeb.loadUrl(LibrarySync.SYNC_URL);
+        } catch (Exception e) { syncFailed("打不开账号页面：" + e.getMessage()); return; }
         H.removeCallbacks(syncTick);
         H.postDelayed(syncTick, 1500);
         H.removeCallbacks(syncTimeout);
@@ -231,42 +294,20 @@ public class HistoryActivity extends Activity {
         @Override public void run() {
             if (!syncing) return;
             String u = "";
-            try { u = syncWeb.getUrl(); } catch (Exception ignored) {}
+            try { if (syncWeb != null) u = syncWeb.getUrl(); } catch (Exception ignored) {}
             if (u != null && u.contains("/id/login")) syncFailed("登录已过期，请回主页重新登录 Epic 后再同步");
             else syncFailed("同步超时，请确认网络正常、Epic 能打开后再试");
         }
     };
 
-    /** 页面里跑：同源 fetch 订单历史接口，把每页 items[].description 收集到 window.__efSync.titles。 */
-    private static final String SYNC_JS =
-            "(function(){if(window.__efSync)return 'running';" +
-            "var S=window.__efSync={done:false,err:'',pages:0,count:0,titles:[]};" +
-            "(async function(){try{" +
-            "var token='',guard=0,seen={};" +
-            "while(guard<150){" +
-            "var url='/account/v2/payment/ajaxGetOrderHistory?sortDir=DESC&sortBy=DATE&nextPageToken='+encodeURIComponent(token)+'&locale=en-US';" +
-            "var resp=await fetch(url,{credentials:'include',headers:{'Accept':'application/json, text/plain, */*','x-requested-with':'XMLHttpRequest'}});" +
-            "if(resp.status===401||resp.status===403) throw new Error('没有权限读订单（登录可能已过期，或触发了 Epic 安全验证）');" +
-            "if(!resp.ok) throw new Error('HTTP '+resp.status);" +
-            "var txt=await resp.text();" +
-            "var d; try{d=JSON.parse(txt);}catch(e){ throw new Error('返回的不是订单数据（可能触发了 Epic 安全验证）'); }" +
-            "var orders=(d&&d.orders)||[];" +
-            "for(var i=0;i<orders.length;i++){var its=(orders[i]&&orders[i].items)||[];for(var k=0;k<its.length;k++){var it=its[k]||{};var nm=String(it.description||it.name||'').trim();if(nm){var key=nm.toLowerCase();if(!seen[key]){seen[key]=1;S.titles.push(nm);}}}}" +
-            "S.pages++;S.count=S.titles.length;" +
-            "var nt=(d&&d.nextPageToken)||'';" +
-            "if(!nt||nt===token||!orders.length) break;" +
-            "token=nt;guard++;}" +
-            "S.done=true;}catch(e){S.err=String((e&&e.message)||e);S.done=true;}})();" +
-            "return 'started';})()";
-
     private void injectSyncJs() {
-        if (!syncing || destroyed) return;
-        syncWeb.evaluateJavascript(SYNC_JS, null);
+        if (!syncing || destroyed || syncWeb == null) return;
+        syncWeb.evaluateJavascript(LibrarySync.SYNC_JS, null);
     }
 
     private final Runnable syncTick = new Runnable() {
         @Override public void run() {
-            if (!syncing || destroyed) return;
+            if (!syncing || destroyed || syncWeb == null) return;
             // 页面还在登录跳转：等到超时兜底即可，这里只轮询 __efSync
             syncWeb.evaluateJavascript(
                     "(function(){try{return window.__efSync?JSON.stringify(window.__efSync):null}catch(e){return null}})()",
@@ -320,6 +361,7 @@ public class HistoryActivity extends Activity {
         H.removeCallbacks(syncTick);
         H.removeCallbacks(syncTimeout);
         btnSync.setEnabled(true);
+        recycleSyncWeb();
         reloadData();
         toast("已同步：读到 " + count + " 条订单记录，已更新「没接住」名单");
     }
@@ -329,14 +371,21 @@ public class HistoryActivity extends Activity {
         H.removeCallbacks(syncTick);
         H.removeCallbacks(syncTimeout);
         btnSync.setEnabled(true);
-        try { syncWeb.stopLoading(); } catch (Exception ignored) {}
+        recycleSyncWeb();
         tvSyncInfo.setText("同步失败：" + msg + "（已有数据不变）");
         toast("同步失败：" + msg);
     }
 
     @Override protected void onResume() {
         super.onResume();
-        try { syncWeb.onResume(); } catch (Exception ignored) {}
+        try { if (syncWeb != null) syncWeb.onResume(); } catch (Exception ignored) {}
+        // 领完/同步完回到历史页时刷新本地列表（读取最新领取记录和已同步的 Epic 订单库）；
+        // 实时免费列表仍按固定 6 小时刷新，不每次打开都请求网络
+        if (firstResume) firstResume = false;
+        else if (!syncing) {
+            reloadData();
+            refreshLiveIfDue(false);
+        }
     }
 
     @Override public void onBackPressed() {
@@ -347,7 +396,10 @@ public class HistoryActivity extends Activity {
         destroyed = true;
         syncing = false;
         H.removeCallbacksAndMessages(null);
-        try { syncWeb.destroy(); } catch (Exception ignored) {}
+        try { if (syncWeb != null) { syncWeb.stopLoading(); syncWeb.destroy(); } } catch (Exception ignored) {}
+        syncWeb = null;
+        try { if (pendingDestroySyncWeb != null) pendingDestroySyncWeb.destroy(); } catch (Exception ignored) {}
+        pendingDestroySyncWeb = null;
         super.onDestroy();
     }
 
@@ -388,8 +440,22 @@ public class HistoryActivity extends Activity {
             ((TextView) v.findViewById(R.id.tvHistTitle)).setText(it.title);
             ((TextView) v.findViewById(R.id.tvHistDate)).setText(dateRange(it) + (it.kind == 1 ? " · 安卓手游" : ""));
             paintChip(v.findViewById(R.id.tvHistChip), it);
+            // 点击整行进入商城：当期条目用精确商品页，老历史条目用 Epic 商店搜索页兜底
+            v.setClickable(true);
+            v.setOnClickListener(x -> openStore(it));
             return v;
         }
+    }
+
+    private void openStore(History.Item it) {
+        String search = Web.searchUrl(it == null ? "" : it.title);
+        String url = it == null ? "" : it.url;
+        if (url == null || !url.startsWith("http")) url = search;
+        Intent i = new Intent(this, StoreWebActivity.class);
+        i.putExtra(StoreWebActivity.EXTRA_URL, url);
+        // 有些商品页会被 Epic 跳到游戏库：StoreWebActivity 会改打开商店搜索页
+        i.putExtra(StoreWebActivity.EXTRA_FALLBACK_URL, search);
+        startActivity(i);
     }
 
     private String dateRange(History.Item it) {

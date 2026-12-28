@@ -9,6 +9,7 @@
     <color name="accent">#2F6BFF</color>
     <color name="accent_pressed">#234FC0</color>
     <color name="green">#47D18C</color>
+    <color name="red">#E5484D</color>
     <color name="orange">#F5A623</color>
     <color name="btn_secondary">#1E2430</color>
     <color name="btn_secondary_stroke">#2C3444</color>

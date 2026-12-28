@@ -42,6 +42,19 @@ public final class Notifier {
         return PendingIntent.getActivity(c, 2, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    private static PendingIntent openResult(Context c) {
+        Intent i = new Intent(c, ResultActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(c, 3, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    /** 进度通知点击：进入只观察后台领取任务的运行界面，不新建领取任务。 */
+    private static PendingIntent openClaimObserver(Context c) {
+        Intent i = new Intent(c, ClaimActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        i.putExtra(ClaimActivity.EXTRA_OBSERVE, true);
+        return PendingIntent.getActivity(c, 4, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
     private static Notification.Builder nb(Context c, String ch) {
         return new Notification.Builder(c, ch)
                 .setSmallIcon(R.drawable.ic_stat)
@@ -55,7 +68,7 @@ public final class Notifier {
                 .setContentText(text)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setContentIntent(openMain(c));
+                .setContentIntent(openClaimObserver(c));
         return b.build();
     }
 
@@ -75,6 +88,21 @@ public final class Notifier {
                     .setStyle(new Notification.BigTextStyle().bigText(text))
                     .setAutoCancel(true)
                     .setContentIntent(openClaim ? openClaim(c) : openMain(c));
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(ID_RESULT, b.build());
+        } catch (Exception ignored) {}
+    }
+
+    /** 领取结束通知：点开进入「上一次领取结果」详情页，看领取了哪些、没领到的原因 */
+    public static void resultDetailed(Context c, String title, String text) {
+        try {
+            ensureChannels(c);
+            Notification.Builder b = nb(c, CH_RESULT)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setStyle(new Notification.BigTextStyle().bigText(text + "\n点击查看领取结果和未领取原因"))
+                    .setAutoCancel(true)
+                    .setContentIntent(openResult(c));
             NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(ID_RESULT, b.build());
         } catch (Exception ignored) {}
@@ -102,8 +130,9 @@ public final class Notifier {
         } catch (Exception ignored) {}
     }
 
-    private static boolean isKnown(String knownCsv, String id) {
-        return knownCsv.contains("," + id + ",");
+    private static boolean isKnown(CharSequence knownCsv, String id) {
+        // 兼容旧格式（首项前可能没有逗号、末项后没有逗号），统一补齐两边分隔符再判断
+        return ("," + knownCsv + ",").contains("," + id + ",");
     }
 
     /** 把当前正在免费的条目标记为「已知」，不弹通知（后台自动领取用：领到会单独发结果通知）。 */
@@ -115,7 +144,7 @@ public final class Notifier {
             boolean changed = false;
             for (Game g : games) {
                 if (g == null || !g.isCurrent() || g.id == null || g.id.length() == 0) continue;
-                if (isKnown(known, g.id)) continue;
+                if (isKnown(all, g.id)) continue;
                 all.append(',').append(g.id);
                 changed = true;
             }
@@ -135,7 +164,7 @@ public final class Notifier {
             int fresh = 0;
             for (Game g : games) {
                 if (g == null || !g.isCurrent() || g.id == null || g.id.length() == 0) continue;
-                if (isKnown(known, g.id)) continue;
+                if (isKnown(all, g.id)) continue;
                 all.append(',').append(g.id);
                 if (Prefs.claimedStatus(c, g.id).length() > 0) continue; // 已经领过：只记 id，不提醒
                 fresh++;

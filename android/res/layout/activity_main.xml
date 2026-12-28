@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/svMain"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg"
     android:fillViewport="true"
     android:fitsSystemWindows="true"
+    android:saveEnabled="false"
     android:scrollbars="none">
 
     <LinearLayout
@@ -108,12 +110,11 @@
                 android:textSize="12sp" />
 
             <TextView
-                android:id="@+id/tvOverlay"
+                android:id="@+id/tvAutoStart"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:lineSpacingExtra="2dp"
-                android:text="悬浮窗权限：检测中…"
+                android:text="自启动：检测中…"
                 android:textColor="@color/sub"
                 android:textSize="12sp" />
 
@@ -176,7 +177,7 @@
                 android:layout_height="wrap_content"
                 android:paddingLeft="14dp"
                 android:paddingRight="14dp"
-                android:text="清除登录" />
+                android:text="退出登录" />
 
             <Space
                 android:layout_width="10dp"
@@ -193,13 +194,28 @@
                 android:text="历史限免 · 看看我错过了哪些 →" />
         </LinearLayout>
 
-        <!-- 本期免费游戏 -->
-        <TextView
-            style="@style/SectionTitle"
-            android:layout_width="wrap_content"
+        <!-- 本期免费内容（按电脑 / 发行商限免 / 安卓手游 / 限时喜加一分开显示） -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
-            android:text="本期免费游戏（电脑 / 安卓手游 / 其他限免）" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                style="@style/SectionTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="本期免费内容" />
+
+            <TextView
+                android:id="@+id/btnRefreshGames"
+                style="@style/BtnSmall"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="刷新" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/tvGamesUpdated"
@@ -210,11 +226,76 @@
             android:textColor="@color/sub"
             android:textSize="11sp" />
 
-        <LinearLayout
-            android:id="@+id/listGames"
+        <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="4dp"
+            android:text="右侧按钮：蓝色「领取」/ 红色「不领取」互相切换，已入库显示绿色；没领到的下方会写明原因。点游戏行用应用内浏览器打开商店页，点「浏览器」按钮用系统浏览器打开。"
+            android:textColor="@color/sub"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/tvPcHeader"
+            style="@style/SectionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="电脑游戏（PC）"
+            android:textSize="15sp" />
+
+        <LinearLayout
+            android:id="@+id/listPc"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical" />
+
+        <TextView
+            android:id="@+id/tvDealHeader"
+            style="@style/SectionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="发行商限免（-100%）"
+            android:textSize="15sp" />
+
+        <LinearLayout
+            android:id="@+id/listDeal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical" />
+
+        <TextView
+            android:id="@+id/tvMobileHeader"
+            style="@style/SectionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="安卓手游"
+            android:textSize="15sp" />
+
+        <LinearLayout
+            android:id="@+id/listMobile"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical" />
+
+        <TextView
+            android:id="@+id/tvExtraHeader"
+            style="@style/SectionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="限时喜加一（其他限免礼包 / DLC）"
+            android:textSize="15sp" />
+
+        <LinearLayout
+            android:id="@+id/listExtra"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
             android:orientation="vertical" />
 
         <!-- 日志 -->
@@ -261,6 +342,8 @@
                 android:id="@+id/tvLog"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:focusable="false"
+                android:focusableInTouchMode="false"
                 android:fontFamily="monospace"
                 android:lineSpacingExtra="3dp"
                 android:text="（暂无日志）"
@@ -269,10 +352,5 @@
                 android:textSize="11sp" />
         </ScrollView>
 
-        <!-- 探测用：藏在页面里的 1dp WebView（在商店页同源环境里取「安卓手游喜加一」和「其他限免」数据） -->
-        <WebView
-            android:id="@+id/mainProbeWeb"
-            android:layout_width="1dp"
-            android:layout_height="1dp" />
-    </LinearLayout>
+        </LinearLayout>
 </ScrollView>

@@ -29,6 +29,8 @@ public final class ImageLoader {
     private static final ExecutorService POOL = Executors.newFixedThreadPool(3);
     private static final Handler H = new Handler(Looper.getMainLooper());
     private static final int MAX_SIDE = 480;
+    private static final long MAX_DISK_BYTES = 24L * 1024 * 1024;   // 磁盘封面缓存最多约 24MB
+    private static final int MAX_DISK_FILES = 300;                  // 或最多 300 张，超出按最久未使用清理
 
     private ImageLoader() {}
 
@@ -86,6 +88,7 @@ public final class ImageLoader {
                     FileOutputStream fo = new FileOutputStream(f);
                     fo.write(data);
                     fo.close();
+                    trimDiskCache(dir, f);
                 } catch (Exception ignored) {}
             }
             if (data == null || data.length == 0) return null;
@@ -102,6 +105,26 @@ public final class ImageLoader {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    private static synchronized void trimDiskCache(File dir, File keep) {
+        try {
+            File[] files = dir.listFiles();
+            if (files == null) return;
+            long total = 0;
+            int count = 0;
+            for (File x : files) {
+                if (x != null && x.isFile()) { total += x.length(); count++; }
+            }
+            if (count <= MAX_DISK_FILES && total <= MAX_DISK_BYTES) return;
+            java.util.Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+            for (File x : files) {
+                if (x == null || !x.isFile() || x.equals(keep)) continue;
+                if (count <= MAX_DISK_FILES && total <= MAX_DISK_BYTES) break;
+                long len = x.length();
+                if (x.delete()) { total -= len; count--; }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private static byte[] readAll(File f) {

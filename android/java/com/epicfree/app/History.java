@@ -40,6 +40,8 @@ public final class History {
         public long startMs = 0;
         public long endMs = 0;
         public String img = "";
+        /** 商城商品页链接（当期实时列表合并进来的有精确链接；老历史条目为空，由页面用商店搜索页兜底） */
+        public String url = "";
         /** 0 = 电脑游戏；1 = 安卓手游喜加一 */
         public int kind = 0;
 
@@ -51,7 +53,7 @@ public final class History {
 
         Item copy() {
             Item x = new Item();
-            x.title = title; x.startMs = startMs; x.endMs = endMs; x.img = img; x.kind = kind;
+            x.title = title; x.startMs = startMs; x.endMs = endMs; x.img = img; x.url = url; x.kind = kind;
             return x;
         }
     }
@@ -111,7 +113,7 @@ public final class History {
         List<Game> live = Game.listFromJson(Prefs.getGamesJson(c));
         for (Game g : live) {
             if (g == null || g.title == null || g.title.length() == 0 || g.startMs <= 0 || g.endMs <= g.startMs) continue;
-            if ("extra".equals(g.kind)) continue;
+            if ("extra".equals(g.kind) || "deal".equals(g.kind)) continue;
             int gk = "mobile".equals(g.kind) ? 1 : 0;
             String nt = norm(g.title);
             Item same = null;
@@ -125,12 +127,14 @@ public final class History {
                 same.startMs = g.startMs;
                 same.endMs = g.endMs;
                 if (g.image != null && g.image.length() > 0) same.img = g.image;
+                if (g.url != null && g.url.length() > 0) same.url = g.url;
             } else {
                 Item it = new Item();
                 it.title = g.title;
                 it.startMs = g.startMs;
                 it.endMs = g.endMs;
                 it.img = g.image == null ? "" : g.image;
+                it.url = g.url == null ? "" : g.url;
                 it.kind = gk;
                 list.add(it);
             }
@@ -192,28 +196,44 @@ public final class History {
         return x.trim().replaceAll("\\s+", " ");
     }
 
-    /** 归一化后的历史标题，是否命中「我拥有的游戏」集合（完全相等 / 整词包含；排除 Hades vs Hades II 这类续作误判）。 */
+    /**
+     * 可安全忽略的版本后缀（长后缀必须排在短后缀前面，例如先去掉 digital deluxe edition 再去掉 deluxe edition）。
+     * 只剥离版本尾缀，不做任意包含匹配，避免「Tomb Raider」误命中「Rise of the Tomb Raider」。
+     */
+    private static final String[] EDITION_SUFFIXES = new String[]{
+            "game of the year edition", "goty edition", "digital deluxe edition",
+            "deluxe edition", "ultimate edition", "complete edition", "definitive edition",
+            "gold edition", "enhanced edition", "premium edition", "collectors edition",
+            "collector edition", "anniversary edition", "day one edition",
+            "standard edition", "digital edition", "launch edition"
+    };
+
+    private static String baseTitle(String normalized) {
+        if (normalized == null || normalized.length() == 0) return "";
+        String s = normalized;
+        boolean stripped = true;
+        while (stripped) {
+            stripped = false;
+            for (String suffix : EDITION_SUFFIXES) {
+                if (s.length() > suffix.length() + 1 && s.endsWith(" " + suffix)) {
+                    s = s.substring(0, s.length() - suffix.length() - 1).trim();
+                    stripped = true;
+                    break;
+                }
+            }
+        }
+        return s;
+    }
+
+    /** 归一化后的历史标题，是否命中「我拥有的游戏」集合（完全相等，或去掉标准/豪华等版本后缀后相等）。 */
     public static boolean matches(String nt, Set<String> owned) {
         if (nt == null || nt.length() == 0 || owned == null || owned.isEmpty()) return false;
         if (owned.contains(nt)) return true;
-        if (nt.length() < 4) return false;
-        String pad = " " + nt + " ";
+        String ntBase = baseTitle(nt);
+        if (ntBase.length() == 0) return false;
         for (String o : owned) {
-            if (o == null || o.length() < 4) continue;
-            String op = " " + o + " ";
-            boolean hit = false;
-            String longer = null, shorter = null;
-            if (op.contains(pad)) { longer = o; shorter = nt; hit = true; }
-            else if (pad.contains(op)) { longer = nt; shorter = o; hit = true; }
-            if (!hit) continue;
-            if (shorter.length() < 4) continue;
-            // 排除续作/数字后缀：拥有的「Hades II」不应让历史里的「Hades」算已入库
-            String rest = longer.startsWith(shorter) ? longer.substring(shorter.length()).trim() : "";
-            if (rest.length() > 0) {
-                String first = rest.split(" ")[0];
-                if (first.matches("(?i)(ii|iii|iv|v|vi|vii|viii|ix|x|2|3|4|5|6|7|8|9|10)")) continue;
-            }
-            return true;
+            if (o == null || o.length() == 0) continue;
+            if (ntBase.equals(baseTitle(o))) return true;
         }
         return false;
     }

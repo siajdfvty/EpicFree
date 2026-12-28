@@ -17,15 +17,31 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 用隐藏 WebView 在 store.epicgames.com 页面里同源 fetch：
- *   1) 安卓手游每周喜加一（egs-platform-service discover 接口）
- *   2) 其他限免礼包（storefrontDiscover 的 brandedList）
- * 结果解析成 Game（kind=mobile / extra）；某一类获取失败时沿用缓存里对应类别的数据。
+ * 隐藏 WebView 抓取器（与 EpicAutoClaim 的 WebFetcher + Js.bridgeFetch 一致）：
+ *   1) 打开 store.epicgames.com/en-US/free-games?lang=en-US（与可见领取页共享 Cookie）；
+ *   2) 每 800ms 探测页面是否已过 Cloudflare、是否出现商店壳（PROBE_STORE_SHELL）；
+ *   3) 就绪后注入 assets/extras_probe.js（同源 fetch：0 元促销 CN/US/HK + 手游 US/CN + Epic 加码好礼）；
+ *   4) 轮询 window.__eac_result，交给 EpicApi.parseBridge 解析成 Game。
+ * 直接原生 HTTP 访问 GraphQL / discover 会被 Cloudflare 403，必须在真实页面里同源 fetch。
  */
 public final class ExtrasProbe {
     public interface Callback { void onResult(List<Game> extraGames); }
 
-    private static final long TIMEOUT_MS = 22_000L;
+    private static final long TIMEOUT_MS = 45_000L;
+    private static final long POLL_MS = 800L;
+    private static final long CHALLENGE_GRACE_MS = 8_000L;
+    private static final String STORE_SHELL_URL = Web.STORE_FREE_URL + "?lang=en-US";
+
+    /** 与 EpicAutoClaim Js.PROBE_STORE_SHELL 一致。 */
+    private static final String PROBE_STORE_SHELL = "(function(){try{"
+            + "var b=document.body?String(document.body.innerText||''):'';"
+            + "var t=document.title||'';"
+            + "var head=t+' '+b.slice(0,300);"
+            + "var challenge=/just a moment|verify you are human|performing security verification|checking your browser|attention required|请验证您是真人|请完成安全检查|安全验证|人机验证/i.test(head);"
+            + "var ready=!!document.querySelector('egs-navigation')||(b.length>800&&/free games|免费游戏/i.test(head));"
+            + "return JSON.stringify({url:String(location.href),challenge:challenge,ready:ready});"
+            + "}catch(e){return JSON.stringify({error:String(e)});}})()";
+
     private static String sProbeJs;
 
     private final Context ctx;
@@ -34,33 +50,14 @@ public final class ExtrasProbe {
     private final Handler H = new Handler(Looper.getMainLooper());
     private boolean done = false;
     private long startAt = 0;
-    private int polls = 0;
+    private long stepStart = 0;
+    private long challengeSince = 0;
+    private boolean reloaded = false;
+    /** 1 = 等商店壳就绪；2 = 等同源查询结果 */
+    private int step = 0;
 
-    private final Runnable timeout = new Runnable() {
+    private final Runnable deadline = new Runnable() {
         @Override public void run() { finish(null); }
-    };
-
-    private final Runnable tick = new Runnable() {
-        @Override public void run() {
-            if (done) return;
-            try {
-                web.evaluateJavascript(
-                        "(function(){try{return window.__efProbe?JSON.stringify(window.__efProbe):null}catch(e){return null}})()",
-                        value -> {
-                            if (done) return;
-                            String inner = decodeJsString(value);
-                            if (inner != null) {
-                                try {
-                                    JSONObject o = new JSONObject(inner);
-                                    if (o.optBoolean("done", false)) { finish(o); return; }
-                                } catch (Exception ignored) {}
-                            }
-                            polls++;
-                            if (System.currentTimeMillis() - startAt > TIMEOUT_MS || polls > 26) { finish(null); return; }
-                            H.postDelayed(tick, 850);
-                        });
-            } catch (Throwable t) { finish(null); }
-        }
     };
 
     public ExtrasProbe(Context ctx, WebView web, Callback cb) {
@@ -78,9 +75,12 @@ public final class ExtrasProbe {
             int n;
             while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
             in.close();
-            sProbeJs = new String(bo.toByteArray(), StandardCharsets.UTF_8);
-        } catch (Exception e) { sProbeJs = ""; }
-        return sProbeJs;
+            String tpl = new String(bo.toByteArray(), StandardCharsets.UTF_8);
+            sProbeJs = tpl.replace("__SALES_BODY__", EpicApi.salesBodyLiteral());
+            return sProbeJs;
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     public static List<Game> cachedExtraGames(Context c) {
@@ -93,33 +93,101 @@ public final class ExtrasProbe {
     public void start() {
         if (done) return;
         startAt = System.currentTimeMillis();
-        H.postDelayed(timeout, TIMEOUT_MS + 1000);
+        stepStart = startAt;
+        challengeSince = 0;
+        reloaded = false;
+        step = 1;
         try {
-            Web.setup(web, ctx);
+            Web.setupHidden(web, ctx);
             try { web.resumeTimers(); } catch (Exception ignored) {}
             web.setWebViewClient(new WebViewClient() {
                 @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                     return request.getUrl() == null || !Web.allowUrl(request.getUrl().toString());
                 }
-                @Override public void onPageFinished(WebView view, String url) {
-                    if (done) return;
-                    if (url == null || !url.contains("store.epicgames.com")) return;
-                    try { view.evaluateJavascript(probeJs(ctx), null); } catch (Throwable ignored) {}
-                    H.removeCallbacks(tick);
-                    H.postDelayed(() -> {
-                        if (done) return;
-                        try {
-                            web.evaluateJavascript(
-                                    "(function(){try{return window.__efProbeStart?window.__efProbeStart():null}catch(e){return null}})()",
-                                    null);
-                        } catch (Throwable ignored) {}
-                    }, 300);
-                    H.postDelayed(tick, 1700);
-                }
             });
             web.setWebChromeClient(new Web.BaseChrome());
-            web.loadUrl(Web.STORE_FREE_URL);
+            H.removeCallbacks(pollTick);
+            H.removeCallbacks(deadline);
+            H.postDelayed(deadline, TIMEOUT_MS);
+            web.loadUrl(STORE_SHELL_URL);
+            H.postDelayed(pollTick, 1400);
         } catch (Throwable t) { finish(null); }
+    }
+
+    private final Runnable pollTick = new Runnable() {
+        @Override public void run() {
+            if (done || web == null) return;
+            H.postDelayed(pollTick, POLL_MS);
+            try {
+                if (step == 1) {
+                    web.evaluateJavascript(PROBE_STORE_SHELL, value -> {
+                        if (done || step != 1) return;
+                        handleShell(value);
+                    });
+                } else if (step == 2) {
+                    web.evaluateJavascript("(window.__eac_result||'')", value -> {
+                        if (done || step != 2) return;
+                        handleBridge(value);
+                    });
+                }
+            } catch (Throwable t) { finish(null); }
+        }
+    };
+
+    private void handleShell(String raw) {
+        String json = decodeJsString(raw);
+        if (json == null || json.isEmpty()) {
+            if (System.currentTimeMillis() - stepStart > TIMEOUT_MS) finish(null);
+            return;
+        }
+        try {
+            JSONObject o = new JSONObject(json);
+            if (o.has("error")) return;
+            if (o.optBoolean("challenge")) {
+                long now = System.currentTimeMillis();
+                if (challengeSince == 0L) challengeSince = now;
+                if (now - challengeSince > CHALLENGE_GRACE_MS && !reloaded) {
+                    // 与 EpicAutoClaim 一样先给自动验证几秒；仍然挑战就重载一次共享已通过的 Cookie
+                    reloaded = true;
+                    challengeSince = now;
+                    try { web.loadUrl(STORE_SHELL_URL); } catch (Exception ignored) {}
+                }
+                return;
+            }
+            challengeSince = 0L;
+            if (o.optBoolean("ready")) {
+                step = 2;
+                stepStart = System.currentTimeMillis();
+                String js = probeJs(ctx);
+                if (!js.isEmpty()) {
+                    try { web.evaluateJavascript(js, null); } catch (Throwable ignored) {}
+                }
+                return;
+            }
+        } catch (Exception ignored) {}
+        if (System.currentTimeMillis() - stepStart > TIMEOUT_MS) finish(null);
+    }
+
+    private void handleBridge(String raw) {
+        String json = decodeJsString(raw);
+        if (json == null || json.isEmpty()) {
+            if (System.currentTimeMillis() - stepStart > TIMEOUT_MS) finish(null);
+            return;
+        }
+        try {
+            JSONObject o = new JSONObject(json);
+            boolean salesForbidden = o.optJSONArray("sales") == null && o.optString("salesErr", "").contains("403");
+            boolean mobileForbidden = o.optJSONArray("mobile") == null && o.optString("mobileErr", "").contains("403");
+            if (salesForbidden && mobileForbidden && !reloaded) {
+                reloaded = true;
+                step = 1;
+                stepStart = System.currentTimeMillis();
+                challengeSince = 0;
+                try { web.loadUrl(STORE_SHELL_URL); } catch (Exception ignored) {}
+                return;
+            }
+        } catch (Exception ignored) {}
+        finish(EpicApi.parseBridge(json));
     }
 
     public void cancel() {
@@ -127,69 +195,49 @@ public final class ExtrasProbe {
         H.removeCallbacksAndMessages(null);
     }
 
-    private void finish(JSONObject o) {
+    /** 取消探测并立即用缓存回调一次，避免调用方悬空。 */
+    public void cancelAndDeliver() {
+        if (done) return;
+        finish(null);
+    }
+
+    private void finish(EpicApi.BridgeResult res) {
         if (done) return;
         done = true;
         H.removeCallbacksAndMessages(null);
         List<Game> out = new ArrayList<>();
         try {
-            List<Game> cached = cachedExtraGames(ctx);
-            boolean okMobile = o != null && o.optBoolean("mobileOk", false);
-            boolean okExtras = o != null && o.optBoolean("extrasOk", false);
-            long now = System.currentTimeMillis();
-
-            if (okMobile) {
-                JSONArray a = o.optJSONArray("mobile");
-                if (a != null) for (int i = 0; i < a.length(); i++) {
-                    JSONObject x = a.optJSONObject(i);
-                    if (x == null) continue;
-                    String id = x.optString("id", ""), slug = x.optString("slug", "");
-                    if (id.length() == 0 || slug.length() == 0) continue;
-                    long end = x.optLong("end", 0);
-                    if (end > 0 && end <= now) continue;   // 已结束的不展示
-                    Game g = new Game();
-                    g.id = id;
-                    g.kind = "mobile";
-                    g.platform = "android";
-                    g.title = x.optString("title", id);
-                    g.slug = slug;
-                    g.url = x.optString("url", "https://store.epicgames.com/zh-CN/p/" + slug);
-                    g.directUrl = x.optString("direct", "");
-                    g.image = x.optString("img", "");
-                    g.originalPrice = x.optDouble("price", 0);
-                    g.currency = x.optString("cur", "CNY");
-                    g.endMs = end > now ? end : now + 7L * 24 * 3600 * 1000;
-                    g.startMs = Math.max(0, g.endMs - 7L * 24 * 3600 * 1000);
-                    g.upcoming = false;
-                    out.add(g);
+            boolean empty = res == null || res.games.isEmpty();
+            if (res != null) {
+                List<Game> got = res.games;
+                int mobile = 0, extra = 0, deal = 0;
+                for (Game g : got) {
+                    if ("mobile".equals(g.kind)) mobile++;
+                    else if ("extra".equals(g.kind)) extra++;
+                    else if ("deal".equals(g.kind)) deal++;
                 }
-            } else {
-                for (Game g : cached) if ("mobile".equals(g.kind)) out.add(g);
+                Prefs.log(ctx, "接口刷新（EpicAutoClaim）：手游 " + mobile + " · 礼包/DLC " + extra
+                        + " · 发行商限免 " + deal + " · 周免 CN/US 合并");
+                for (String e : res.errors) Prefs.log(ctx, "接口提示：" + e);
+                if (!res.salesErr.isEmpty()) {
+                    Prefs.log(ctx, "接口提示：发行商/0 元促销接口暂时异常（" + res.salesErr + "）");
+                }
             }
-
-            if (okExtras) {
-                JSONArray a = o.optJSONArray("extras");
-                if (a != null) for (int i = 0; i < a.length(); i++) {
-                    JSONObject x = a.optJSONObject(i);
-                    if (x == null) continue;
-                    String id = x.optString("id", ""), slug = x.optString("slug", "");
-                    if (id.length() == 0 || slug.length() == 0) continue;
-                    Game g = new Game();
-                    g.id = id;
-                    g.kind = "extra";
-                    g.title = x.optString("title", id);
-                    g.slug = slug;
-                    g.url = "https://store.epicgames.com/zh-CN/p/" + slug;
-                    g.image = x.optString("img", "");
-                    g.regionBlocked = x.optBoolean("blocked", false);
-                    long eff = x.optLong("eff", 0);
-                    g.startMs = eff > 0 ? eff : now;
-                    g.endMs = 0;
-                    g.upcoming = false;
-                    out.add(g);
-                }
+            if (!empty) {
+                out = res.games;
             } else {
-                for (Game g : cached) if ("extra".equals(g.kind)) out.add(g);
+                // 三个同源接口全部失败时脚本仍会回传一份合法 JSON（sales/mobile/extras 全为 null），
+                // 解析后是空列表而不是 null；这种情况必须按失败处理沿用缓存，不能拿空列表覆盖已有条目
+                for (Game g : cachedExtraGames(ctx)) {
+                    if (g == null) continue;
+                    if ("mobile".equals(g.kind)) out.add(g);
+                    else if (g.isCurrent()) out.add(g);
+                }
+                if (res == null) {
+                    Prefs.log(ctx, "接口刷新失败，已沿用 " + out.size() + " 条手游/礼包/发行商缓存");
+                } else {
+                    Prefs.log(ctx, "接口刷新返回为空（接口暂时异常），已沿用 " + out.size() + " 条手游/礼包/发行商缓存");
+                }
             }
         } catch (Throwable ignored) {}
         cb.onResult(out);

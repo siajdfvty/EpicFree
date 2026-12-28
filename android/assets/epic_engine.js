@@ -38,6 +38,12 @@
   var PAID_RE = /^(?:place (?:your )?order|complete order|pay(?: now| .*\d)?|(?:complete |confirm )?purchase)$/;
   // 购物车异常（常见于购物车里残留了已下架/已领过的商品）
   var L_CARTERR = arr('购物车遇到了问题|购物车遇到问题|我們無法完成購買|我们无法完成购买|your cart encountered a problem|we were unable to complete your purchase|unable to complete your purchase');
+  // 需要基础游戏 / 本体才能领的 DLC、礼包：直接跳过，不等待
+  var L_NEEDBASE = arr('需要基础游戏|需要基礎遊戲|需要主游戏|需要主遊戲|需要基本游戏|需要基础产品|requires base game|base game required|requires the base game|base game is required');
+  // 已经拥有 / 购买仍在处理中（例如「很抱歉，您已经拥有了该物品，或购买仍在处理中。」）
+  var L_OWNEDMSG = arr('您已经拥有了该物品|你已经拥有了该物品|您已拥有此物品|你已拥有此物品|您已拥有该物品|你已拥有该物品|已经拥有了该物品|已经拥有该物品|购买仍在处理中|购买仍在处理|you already own this item|you already own this game|you already own this product|already own this item|this item is already in your library|purchase is still processing|purchase still processing');
+  // 地区 / 平台不可用（不仅出现在内容门槛里，商品页或弹窗也可能直接提示）
+  var L_REGIONMSG = arr('unavailable in your region|unavailable in your platform or region|not available in your region|not available in your country|当前在您所在平台或地区不可用|当前在您所在的平台或地区不可用|当前在您所在的地区不可用|此内容目前并未在你所使用的平台或你所在的地域中开放|此内容目前并未在你所使用的平台或你所在地域中开放|在您所在的地区不可用|在你所在的地区不可用|该内容在您所在的地区不可用|该内容在你所在的地区不可用|您所在的地区无法使用|所在地区不可用');
 
   function norm(t) { return String(t == null ? '' : t).replace(/\s+/g, ' ').trim().toLowerCase(); }
   function inSet(list, txt) { return list.indexOf(norm(txt)) >= 0; }
@@ -122,6 +128,37 @@
     } catch (e) { return false; }
   }
 
+  // 整页文本扫描（body.innerText）开销较大，单个文档 1.2 秒内只算一次并缓存归一化结果：
+  // 一次 tick 里 owned/region/done/cart/EULA 多个判断复用同一份文本，避免每 0.7 秒反复触发布局。
+  var TEXT_TTL = 1200;
+  var PAID_TTL = 1500;
+  function cachedText(doc) {
+    try {
+      var cache = window.__epicTextCache || (window.__epicTextCache = new WeakMap());
+      var now = Date.now();
+      var e = cache.get(doc);
+      if (e && now - e.at < TEXT_TTL) return e.text;
+      var t = norm(renderedText(doc));
+      cache.set(doc, { at: now, text: t });
+      return t;
+    } catch (err) {
+      return norm(renderedText(doc));
+    }
+  }
+  function cachedPaidTotal(doc) {
+    try {
+      var cache = window.__epicPaidCache || (window.__epicPaidCache = new WeakMap());
+      var now = Date.now();
+      var e = cache.get(doc);
+      if (e && now - e.at < PAID_TTL) return e.v;
+      var v = readPaidTotal(doc);
+      cache.set(doc, { at: now, v: v });
+      return v;
+    } catch (err) {
+      return readPaidTotal(doc);
+    }
+  }
+
   // 元素内的点 (px,py) 换算成顶层视口坐标（要考虑多层同源 iframe 的偏移）
   function topPoint(el, px, py) {
     var x = px, y = py, cur = el;
@@ -140,14 +177,13 @@
     return { x: Math.round(x), y: Math.round(y) };
   }
 
-  // 找可见的 hCaptcha 验证框。返回 { challenge, x, y, w, h }：
-  //   challenge=true 表示是需要选图片的挑战框（只能人工做）；否则是「我是人类」复选框，x/y 是复选框中心（顶层 CSS 像素）
+  // 找可见的 hCaptcha / Cloudflare Turnstile 验证框（只做检测，不自动勾选；验证交给用户手动完成）
   function findCaptchaBox(docs) {
     var found = null;
     for (var i = 0; i < docs.length; i++) {
       var doc = docs[i];
       var fs;
-      try { fs = doc.querySelectorAll('iframe[src*="hcaptcha.com"]'); } catch (e) { continue; }
+      try { fs = doc.querySelectorAll('iframe[src*="hcaptcha.com"], iframe[src*="challenges.cloudflare.com"]'); } catch (e) { continue; }
       var idleLayout = noLayout(doc);
       for (var j = 0; j < fs.length; j++) {
         var f = fs[j];
@@ -240,36 +276,28 @@
         return o;
       }
 
+      // 页面还在加载（骨架屏阶段）不做全页文本扫描，等下一 tick 再看
+      if (document.readyState === 'loading') return res('idle', { note: 'loading' });
+
       // ---- Cloudflare 安全验证页 ----
       var title = norm(document.title);
-      if (/^just a moment/.test(title) || document.querySelector('.cf_challenge_container, #challenge-form, #challenge-running')) {
-        var cfBox = null;
-        try {
-          var cfs = document.querySelectorAll('iframe[src*="challenges.cloudflare.com"]');
-          for (var ci = 0; ci < cfs.length; ci++) {
-            var cfR = cfs[ci].getBoundingClientRect();
-            if (cfR.width > 8 && cfR.height > 8) {
-              cfBox = { challenge: false, w: Math.round(cfR.width), h: Math.round(cfR.height),
-                        x: Math.round(cfR.left + Math.min(30, cfR.width / 2)), y: Math.round(cfR.top + cfR.height / 2) };
-              break;
-            }
-          }
-        } catch (e) { cfBox = null; }
-        return res('user', { k: 'securityCheck', cap: cfBox });
+      if (/^just a moment/.test(title) || /^请稍候|^請稍候|^checking your browser/.test(title)
+          || document.querySelector('.cf_challenge_container, #challenge-form, #challenge-running')) {
+        return res('user', { k: 'securityCheck' });
       }
 
       // ---- 登录状态 ----
       var path = location.pathname || '';
       var host = location.host || '';
       if (/^\/id\//.test(path) || (host.indexOf('epicgames.com') >= 0 && /^\/login/.test(path))) {
-        return res('signedout');
+        return res('signedout', { why: 'path:' + host + path });
       }
       if (/^\/site\//.test(path)) return res('notfound');
       var nav = document.querySelector('egs-navigation');
       var logged = nav ? nav.getAttribute('isloggedin') : null;
-      if (logged === 'false') return res('signedout');
+      if (logged === 'false') return res('signedout', { why: 'navfalse' });
       try {
-        if (document.body && norm(renderedText(document)).indexOf('account id is missing') >= 0) return res('signedout');
+        if (document.body && cachedText(document).indexOf('account id is missing') >= 0) return res('signedout', { why: 'accountidmissing' });
       } catch (e) { /* ignore */ }
 
       // ---- 内容门槛（年龄 / 成人内容 / 地区 / 内容不可用）----
@@ -294,9 +322,19 @@
 
       var docs = docList();
 
+      // ---- 已经拥有 / 购买仍在处理中 / 地区不可用（页面文字或弹窗提示）----
+      for (var oi = 0; oi < docs.length; oi++) {
+        var ot = cachedText(docs[oi]);
+        if (ot && containsAny(L_OWNEDMSG, ot)) return res('owned', { via: 'msg' });
+      }
+      for (var ri = 0; ri < docs.length; ri++) {
+        var rtxt = cachedText(docs[ri]);
+        if (rtxt && containsAny(L_REGIONMSG, rtxt)) return res('unavailable');
+      }
+
       // ---- 成功信号 ----
       for (var i = 0; i < docs.length; i++) {
-        var rt = norm(renderedText(docs[i]));
+        var rt = cachedText(docs[i]);
         if (rt && containsAny(L_DONE, rt)) return res('done', { via: 'text' });
         try {
           if (docs[i].querySelector('#launcher-onboard-install-prompt-title, #launcher-onboard-rewards-intro-title, #launcher-onboard-install-retry-title')) {
@@ -309,7 +347,7 @@
       if (C.get && S.ownedAtGet >= 0 && ownedCount > S.ownedAtGet) return res('done', { via: 'owned', owned: ownedCount });
 
       // ---- 购买按钮盘点 ----
-      var getBtn = null, ownedBtn = null, buyLabel = '';
+      var getBtn = null, ownedBtn = null, needBase = false, buyLabel = '';
       for (var i = 0; i < docs.length; i++) {
         var bs = buyButtonsOf(docs[i]);
         for (var k = 0; k < bs.length; k++) {
@@ -318,7 +356,19 @@
           if (!lb) continue;
           buyLabel = lb;
           if (inSet(L_OWNED, lb) && !ownedBtn) ownedBtn = b;
+          if (inSet(L_NEEDBASE, lb)) needBase = true;
           if (inSet(L_GET, lb) && !b.disabled && !getBtn) getBtn = b;
+        }
+        // 有的页面把「需要基础游戏」放在按钮内部的 span 或按钮旁边，买按钮文案可能不含它，再扫一下整页按钮
+      }
+      if (!getBtn && !ownedBtn && !S.direct) {
+        for (var di = 0; di < docs.length; di++) {
+          var dbs;
+          try { dbs = docs[di].querySelectorAll('button'); } catch (e) { dbs = []; }
+          for (var dk = 0; dk < dbs.length; dk++) {
+            if (inSet(L_NEEDBASE, dbs[dk].textContent)) { needBase = true; break; }
+          }
+          if (needBase) break;
         }
       }
 
@@ -339,6 +389,7 @@
           return res('clickedGet', { label: norm(getBtn.textContent) });
         }
         if (ownedBtn) return res('owned');
+        if (needBase) return res('needbase');
         if (buyLabel) {
           if (inSet(L_BUYNOW, buyLabel)) return res('priced', { label: buyLabel });
           if (inSet(L_LOADING, buyLabel)) return res('idle', { note: 'loading' });
@@ -350,13 +401,12 @@
       // ---- 点过「获取」（或手游直接下单）之后 ----
       // 购物车异常：Epic 弹「非常抱歉，您的购物车遇到了问题，我们无法完成购买…」
       for (var ei = 0; ei < docs.length; ei++) {
-        var etErr = norm(renderedText(docs[ei]));
+        var etErr = cachedText(docs[ei]);
         if (etErr && containsAny(L_CARTERR, etErr)) return res('carterror');
       }
 
-      // 人机验证：只读判断、不点任何结算按钮；把验证框位置告诉 Android 端（它会用真实触摸去勾选复选框）
-      var capBox = findCaptchaBox(docs);
-      if (capBox) return res('user', { k: 'captcha', cap: capBox });
+      // 人机验证：只读判断、不点任何结算按钮；检测到就返回给 Android 端提示用户手动完成验证
+      if (findCaptchaBox(docs)) return res('user', { k: 'captcha' });
 
       // 同源 iframe 文档
       var frames = [];
@@ -405,7 +455,7 @@
       // ---- 最终用户许可协议（首次领取某发行商游戏时可能出现：含 EULA 文案 + Accept 按钮的弹窗）----
       if (!(C.eula && now - C.eula < 4000)) {
         for (var i = 0; i < docs.length; i++) {
-          var et = norm(renderedText(docs[i]));
+          var et = cachedText(docs[i]);
           if (et.indexOf('end user license agreement') < 0 && et.indexOf('最终用户许可协议') < 0) continue;
           var eulaDlgs;
           try { eulaDlgs = docs[i].querySelectorAll('[role="dialog"]'); } catch (e) { eulaDlgs = []; }
@@ -443,7 +493,7 @@
           if (isPaidLabel(lb2)) { if (!paidLabel) paidLabel = lb2; }
           if (!b2.disabled && inSet(L_FREEORDER, lb2) && !freeBtn) freeBtn = b2;
         }
-        if (frames.length > 0 || S.direct) { var pt = readPaidTotal(co[i]); if (pt && !paidTotal) paidTotal = pt; }
+        if (frames.length > 0 || S.direct) { var pt = cachedPaidTotal(co[i]); if (pt && !paidTotal) paidTotal = pt; }
       }
 
       if (paidLabel) {

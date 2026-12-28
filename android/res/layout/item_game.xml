@@ -42,19 +42,60 @@
             android:layout_marginTop="3dp"
             android:textColor="@color/sub"
             android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tvGameReason"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:lineSpacingExtra="1dp"
+            android:textColor="@color/orange"
+            android:textSize="11sp"
+            android:visibility="gone" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/tvGameChip"
+    <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="10dp"
-        android:background="@drawable/bg_chip"
-        android:paddingLeft="10dp"
-        android:paddingTop="4dp"
-        android:paddingRight="10dp"
-        android:paddingBottom="4dp"
-        android:text=""
-        android:textColor="@color/sub"
-        android:textSize="11sp" />
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+
+        <!-- 合并后的单个状态按钮：绿色 已入库 / 蓝色 领取 / 红色 不领取（灰色：即将开始、已结束、地区不可领） -->
+        <TextView
+            android:id="@+id/tvGameChip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_chip"
+            android:gravity="center"
+            android:minWidth="64dp"
+            android:paddingLeft="12dp"
+            android:paddingTop="6dp"
+            android:paddingRight="12dp"
+            android:paddingBottom="6dp"
+            android:text="领取"
+            android:textColor="@color/btn_primary_fg"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <!-- 跳转外部浏览器打开该游戏商店页（点整行则用应用内浏览器打开）：三字文字按钮，放在状态按钮正下方 -->
+        <TextView
+            android:id="@+id/btnGameExternal"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/bg_button_secondary"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="64dp"
+            android:paddingLeft="8dp"
+            android:paddingTop="4dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="4dp"
+            android:text="浏览器"
+            android:textColor="@color/accent"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 </LinearLayout>
