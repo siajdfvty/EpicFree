@@ -7,7 +7,7 @@ param(
     [string]$Jdk       = $env:JAVA_HOME,
     [string]$OutDir    = (Split-Path -Parent $PSScriptRoot),
     [string]$AppName   = "Epic喜加一",
-    [int]$VersionCode  = 21,
+    [int]$VersionCode  = 22,
     [string]$VersionName = "1.6"
 )
 

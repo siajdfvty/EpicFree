@@ -708,16 +708,18 @@ public class MainActivity extends Activity {
             runOnUiThread(tryDeliver);
         }, "epicfree-list").start();
 
+        boolean reuseShell = probe != null && probe.canReuseShell();
         if (probe != null) probe.cancel();
         if (probeWeb == null) {
             probeWeb = new WebView(this);
             probeWeb.setLayoutParams(new android.view.ViewGroup.LayoutParams(1080, 1920));
             Web.setupHidden(probeWeb, this);
+            reuseShell = false;
         }
         probe = new ExtrasProbe(this, probeWeb, list -> {
             synchronized (lock) { exRes[0] = list; exDone[0] = true; }
             runOnUiThread(tryDeliver);
-        });
+        }, reuseShell);
         probe.start();
     }
 

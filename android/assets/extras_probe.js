@@ -5,6 +5,7 @@
  *   1) 0 元促销 GraphQL searchStore(onSale + priceRange [0,0])：CN / US / HK 三口径合并
  *   2) 手游限免 discover/home：US / CN 两口径合并（platform=android）
  *   3) Epic 加码好礼 epic-extras 活动页 HTML 内嵌的 React Query 数据
+ * 三路数据并行请求，任一路失败只记录该路错误，其余结果照常合并回传。
  * 结果压短写入 window.__eac_result，由原生每 800ms 轮询读取。
  * 说明：__SALES_BODY__ 会在 Java 端替换成 EpicApi.salesBodyLiteral()。
  */
@@ -12,6 +13,8 @@
 window.__eac_result='';window.__eac_dbg='start';
 (async function(){
 var out={sales:null,salesErr:'',mobile:null,mobileErr:'',extras:null,extrasErr:'',extrasEnd:''};
+
+var pSales=(async function(){
 try{
 var sb=JSON.parse(__SALES_BODY__);
 var cmpEl=function(e){
@@ -57,7 +60,9 @@ addR(gr[0].els,true);addR(gr[1].els,false);addR(gr[2].els,false);
 out.sales=merged;
 }else{out.salesErr=gr[0].err||'获取失败';}
 }catch(e){out.salesErr=String(e);}
-window.__eac_dbg='sales done';
+})();
+
+var pMobile=(async function(){
 try{
 var mget=async function(country){
 try{
@@ -98,7 +103,9 @@ addM(mr[0].list);addM(cl);
 out.mobile=mout;
 }else{out.mobileErr=mr[0].err||'获取失败';}
 }catch(e){out.mobileErr=String(e);}
-window.__eac_dbg='mobile done';
+})();
+
+var pExtras=(async function(){
 try{
 var r3=await fetch('/zh-CN/sales-and-specials/epic-extras?lang=zh-CN',{credentials:'include'});
 if(r3.status===200){
@@ -143,7 +150,9 @@ out.extras=exl;out.extrasEnd=exend;
 }
 }else{out.extrasErr='HTTP '+r3.status;}
 }catch(e){out.extrasErr=String(e);}
-window.__eac_dbg='extras done';
+})();
+
+try{await Promise.all([pSales,pMobile,pExtras]);}catch(e){}
 window.__eac_dbg='done';
 window.__eac_result=JSON.stringify(out);
 })().catch(function(err){window.__eac_dbg='async:'+err;window.__eac_result=JSON.stringify({sales:null,salesErr:'脚本异常 '+err,mobile:null,mobileErr:'脚本异常 '+err,extras:null,extrasErr:'脚本异常 '+err});});
