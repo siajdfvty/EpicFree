@@ -21,7 +21,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Epic 喜加一"
+            android:text="@string/activity_main_text_1"
             android:textColor="@color/text"
             android:textSize="26sp"
             android:textStyle="bold" />
@@ -30,7 +30,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="自动领取 Epic 每周免费游戏（喜加一）"
+            android:text="@string/activity_main_text_2"
             android:textColor="@color/sub"
             android:textSize="13sp" />
 
@@ -48,7 +48,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="账号状态"
+                    android:text="@string/activity_main_text_3"
                     android:textColor="@color/sub"
                     android:textSize="14sp" />
 
@@ -58,7 +58,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:gravity="end"
-                    android:text="未登录"
+                    android:text="@string/activity_main_text_4"
                     android:textColor="@color/orange"
                     android:textSize="13sp" />
             </LinearLayout>
@@ -79,7 +79,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="自动领取"
+                        android:text="@string/activity_main_text_5"
                         android:textColor="@color/text"
                         android:textSize="15sp"
                         android:textStyle="bold" />
@@ -89,7 +89,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
-                        android:text="自动领取未开启"
+                        android:text="@string/activity_main_text_6"
                         android:textColor="@color/sub"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -105,7 +105,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:text="电池优化：检测中…"
+                android:text="@string/activity_main_text_7"
                 android:textColor="@color/sub"
                 android:textSize="12sp" />
 
@@ -114,7 +114,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="自启动：检测中…"
+                android:text="@string/activity_main_text_8"
                 android:textColor="@color/sub"
                 android:textSize="12sp" />
 
@@ -123,7 +123,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="上次运行：还没有运行记录"
+                android:text="@string/activity_main_text_9"
                 android:textColor="@color/sub"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -134,7 +134,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
-            android:text="一键领取本期免费游戏" />
+            android:text="@string/activity_main_text_10" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -148,7 +148,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="登录 Epic / 打开商店" />
+                android:text="@string/activity_main_text_11" />
 
             <Space
                 android:layout_width="10dp"
@@ -161,7 +161,7 @@
                 android:layout_height="wrap_content"
                 android:paddingLeft="14dp"
                 android:paddingRight="14dp"
-                android:text="切换账号" />
+                android:text="@string/activity_main_text_12" />
         </LinearLayout>
 
         <LinearLayout
@@ -177,7 +177,7 @@
                 android:layout_height="wrap_content"
                 android:paddingLeft="14dp"
                 android:paddingRight="14dp"
-                android:text="退出登录" />
+                android:text="@string/activity_main_text_13" />
 
             <Space
                 android:layout_width="10dp"
@@ -191,7 +191,7 @@
                 android:layout_weight="1"
                 android:paddingLeft="8dp"
                 android:paddingRight="8dp"
-                android:text="历史限免 · 看看我错过了哪些 →" />
+                android:text="@string/activity_main_text_14" />
         </LinearLayout>
 
         <!-- 本期免费内容（按电脑 / 发行商限免 / 安卓手游 / 限时喜加一分开显示） -->
@@ -207,14 +207,14 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="本期免费内容" />
+                android:text="@string/activity_main_text_15" />
 
             <TextView
                 android:id="@+id/btnRefreshGames"
                 style="@style/BtnSmall"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="刷新" />
+                android:text="@string/activity_main_text_16" />
         </LinearLayout>
 
         <TextView
@@ -230,7 +230,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="右侧按钮：蓝色「领取」/ 红色「不领取」互相切换，已入库显示绿色；没领到的下方会写明原因。点游戏行用应用内浏览器打开商店页，点「浏览器」按钮用系统浏览器打开。"
+            android:text="@string/activity_main_text_17"
             android:textColor="@color/sub"
             android:textSize="11sp" />
 
@@ -240,7 +240,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="电脑游戏（PC）"
+            android:text="@string/activity_main_text_18"
             android:textSize="15sp" />
 
         <LinearLayout
@@ -256,7 +256,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="发行商限免（-100%）"
+            android:text="@string/activity_main_text_19"
             android:textSize="15sp" />
 
         <LinearLayout
@@ -272,7 +272,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="安卓手游"
+            android:text="@string/activity_main_text_20"
             android:textSize="15sp" />
 
         <LinearLayout
@@ -288,7 +288,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="限时喜加一（其他限免礼包 / DLC）"
+            android:text="@string/activity_main_text_21"
             android:textSize="15sp" />
 
         <LinearLayout
@@ -311,7 +311,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="运行日志" />
+                android:text="@string/activity_main_text_22" />
 
             <TextView
                 android:id="@+id/btnTestNotif"
@@ -319,14 +319,14 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="6dp"
-                android:text="测试通知" />
+                android:text="@string/activity_main_text_23" />
 
             <TextView
                 android:id="@+id/btnClearLog"
                 style="@style/BtnSmall"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="清空" />
+                android:text="@string/activity_main_text_24" />
         </LinearLayout>
 
         <ScrollView
@@ -346,7 +346,7 @@
                 android:focusableInTouchMode="false"
                 android:fontFamily="monospace"
                 android:lineSpacingExtra="3dp"
-                android:text="（暂无日志）"
+                android:text="@string/activity_main_text_25"
                 android:textColor="@color/sub"
                 android:textIsSelectable="true"
                 android:textSize="11sp" />

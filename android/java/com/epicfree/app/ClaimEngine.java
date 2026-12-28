@@ -8,12 +8,8 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -34,7 +30,7 @@ public class ClaimEngine {
         void onUserActionCleared();
         /** 当前这一项出错 / 卡住，且开启了「出错停下等手动」，自动流程停在这一项等用户处理（手动接管 / 跳过下一项） */
         void onHold(Game g, String text);
-        void onFinished(String summary, int claimed, int existed, int failed);
+        void onFinished(String summary, int claimed, int existed, int failed, int pending);
     }
 
     private static final long TICK_MS = 900;
@@ -47,8 +43,6 @@ public class ClaimEngine {
     private static final long PAID_GRACE_MS = 25_000;          // 结算显示付费按钮超过这么久才判定为付费
     private static final long STUCK_REFRESH_MS = 20_000;       // 页面停留在「等待按钮/加载中」超过这么久就自动刷新
     private static final int MAX_AUTO_REFRESH = 2;             // 单项最多自动刷新次数
-
-    private static String sEngineJs;
 
     private final Context ctx;
     private final WebView wv;
@@ -63,7 +57,7 @@ public class ClaimEngine {
     private boolean holding = false;       // 某一项出错 / 超时后停下等用户处理
     private boolean holdOnError = false;   // true = 单项失败不自动跳过，等用户手动处理或点「继续自动」
     private int idx = -1;
-    private int nClaimed = 0, nExisted = 0, nFailed = 0, nSkipped = 0;
+    private int nClaimed = 0, nExisted = 0, nFailed = 0, nSkipped = 0, nPending = 0;
 
     private JSONObject state = new JSONObject();
     private long deadline = 0;
@@ -110,8 +104,7 @@ public class ClaimEngine {
                         finishGame("timeout", "页面脚本长时间无响应");
                     }
                 }
-            } catch (Throwable ignored) {
-            } finally {
+            } catch (Throwable e) { Util.warn("ClaimEngine", e); } finally {
                 if (running) H.postDelayed(this, 3000);
             }
         }
@@ -123,7 +116,7 @@ public class ClaimEngine {
         this.queue = new ArrayList<>(games);
         this.listener = l;
         this.userWaitLimitMs = userWaitLimitMs;
-        engineJs(this.ctx);
+        ClaimScripts.engineJs(this.ctx);
         Web.setup(wv, this.ctx);
         wv.setWebChromeClient(new Web.BaseChrome());
         wv.setWebViewClient(new WebViewClient() {
@@ -146,30 +139,11 @@ public class ClaimEngine {
                 if (!running) return;
                 pageLoading = false;
                 pageLoads++;
-                try { android.webkit.CookieManager.getInstance().flush(); } catch (Exception ignored) {}
+                try { android.webkit.CookieManager.getInstance().flush(); } catch (Exception e) { Util.warn("ClaimEngine", e); }
                 // 新页面：重新注入引擎脚本，等 React 水合后再 tick
                 H.postDelayed(new Runnable() { @Override public void run() { injectEngine(); } }, 1200);
             }
         });
-    }
-
-    private static String loadAsset(Context c, String name) {
-        try {
-            InputStream in = c.getAssets().open(name);
-            ByteArrayOutputStream bo = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
-            in.close();
-            return new String(bo.toByteArray(), StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    public static synchronized String engineJs(Context c) {
-        if (sEngineJs == null) sEngineJs = loadAsset(c.getApplicationContext(), "epic_engine.js");
-        return sEngineJs;
     }
 
     public List<Game> getQueue() { return queue; }
@@ -179,12 +153,12 @@ public class ClaimEngine {
     public void start() {
         if (running) return;
         running = true;
-        nClaimed = 0; nExisted = 0; nFailed = 0; nSkipped = 0;
+        nClaimed = 0; nExisted = 0; nFailed = 0; nSkipped = 0; nPending = 0;
         idx = -1;
         waitingTickResult = false;
         H.removeCallbacks(watchdogRunnable);
         H.postDelayed(watchdogRunnable, 3000);
-        try { wv.resumeTimers(); } catch (Exception ignored) {}
+        try { wv.resumeTimers(); } catch (Exception e) { Util.warn("ClaimEngine", e); }
         nextGame();
     }
 
@@ -196,7 +170,7 @@ public class ClaimEngine {
         H.removeCallbacksAndMessages(null);
         tickPosted = false;
         waitingTickResult = false;
-        try { wv.stopLoading(); } catch (Exception ignored) {}
+        try { wv.stopLoading(); } catch (Exception e) { Util.warn("ClaimEngine", e); }
     }
 
     public void setHoldOnError(boolean v) { holdOnError = v; }
@@ -227,8 +201,9 @@ public class ClaimEngine {
 
     private void injectEngine() {
         if (!running) return;
-        if (sEngineJs != null && sEngineJs.length() > 0) {
-            wv.evaluateJavascript(sEngineJs, null);
+        String js = ClaimScripts.engineJs(ctx);
+        if (js != null && js.length() > 0) {
+            wv.evaluateJavascript(js, null);
         }
         if (!tickPosted) scheduleTick(300);
     }
@@ -249,7 +224,7 @@ public class ClaimEngine {
             g = queue.get(idx);
             // 已知当前账号所在地区不可领的礼包：不开页面，直接跳过
             if ("extra".equals(g.kind) && g.regionBlocked) {
-                g.status = "skipped";
+                g.status = Protocol.S_SKIPPED;
                 g.statusText = "当前账号所在地区不可领，已跳过";
                 Prefs.setGameResult(ctx, g.id, g.title, "skipped", g.statusText);
                 Prefs.setSkipped(ctx, g.id, true);   // 跳过项自动切到「不领取」，下次不再被选中重试
@@ -269,7 +244,7 @@ public class ClaimEngine {
             state.put("clicked", new JSONObject());
             state.put("ownedAtGet", -1);
             state.put("direct", direct);
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("ClaimEngine", e); }
         long limit = "extra".equals(g.kind) ? 75_000L : ("mobile".equals(g.kind) ? 120_000L : BASE_DEADLINE_MS);
         deadline = System.currentTimeMillis() + limit;
         paidSince = 0; userSince = 0; orderStuckSince = 0; lastUserKind = null; lastNote = ""; lastNoteAt = 0;
@@ -278,12 +253,12 @@ public class ClaimEngine {
         waitingTickResult = false; tickSentAt = 0; pageSeq++;
         signedOutWeakSince = 0;
         currentUrl = direct ? g.directUrl : g.url;
-        g.status = "running";
+        g.status = Protocol.S_RUNNING;
         g.statusText = "正在打开页面…";
         listener.onGameUpdate(g);
         listener.onUserActionCleared();
         listener.onProgress("正在打开：" + g.title);
-        listener.onLog("▶ 开始处理：" + g.title + kindTag(g));
+        listener.onLog("▶ 开始处理：" + g.title + ClaimTexts.kindTag(g));
         pageLoading = true;
         pageStartAt = System.currentTimeMillis();
         wv.loadUrl(currentUrl);
@@ -303,7 +278,7 @@ public class ClaimEngine {
         autoReloads = 0;
         deadline = Math.max(deadline, now + 80_000);
         Game g = queue.get(idx);
-        g.status = "running";
+        g.status = Protocol.S_RUNNING;
         g.statusText = "正在刷新页面…";
         listener.onGameUpdate(g);
         listener.onLog("🔄 手动刷新当前页面（" + g.title + "）");
@@ -320,7 +295,7 @@ public class ClaimEngine {
         resetPageRuntime(now);
         deadline = Math.max(deadline, now + 35_000);
         Game g = queue.get(idx);
-        g.status = "running";
+        g.status = Protocol.S_RUNNING;
         g.statusText = "页面卡住，自动刷新中…";
         listener.onGameUpdate(g);
         listener.onLog("页面卡在「" + noteDesc + "」超过 " + (STUCK_REFRESH_MS / 1000) + " 秒，自动刷新重试（"
@@ -349,25 +324,18 @@ public class ClaimEngine {
             state.put("clicked", new JSONObject());
             state.put("ownedAtGet", -1);
             state.put("direct", direct);
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("ClaimEngine", e); }
     }
 
     private void reloadPage() {
-        try { wv.stopLoading(); } catch (Exception ignored) {}
+        try { wv.stopLoading(); } catch (Exception e) { Util.warn("ClaimEngine", e); }
         String url = currentUrl;
         if (url == null || url.length() == 0) {
-            try { url = wv.getUrl(); } catch (Exception ignored) {}
+            try { url = wv.getUrl(); } catch (Exception e) { Util.warn("ClaimEngine", e); }
         }
         if (url != null && url.length() > 0) wv.loadUrl(url);
-        else { try { wv.reload(); } catch (Exception ignored) {} }
+        else { try { wv.reload(); } catch (Exception e) { Util.warn("ClaimEngine", e); } }
         scheduleTick(1200);
-    }
-
-    private static String kindTag(Game g) {
-        if ("mobile".equals(g.kind)) return "（安卓手游）";
-        if ("extra".equals(g.kind)) return "（其他限免）";
-        if ("deal".equals(g.kind)) return "（发行商限免）";
-        return "";
     }
 
     private void tick() {
@@ -396,8 +364,7 @@ public class ClaimEngine {
             finishGame("timeout", "超时，未完成（可能卡在验证或页面改版）");
             return;
         }
-        String js = "(function(){try{if(!window.__epicTick)return {e:'noengine'};return window.__epicTick("
-                + state.toString() + ");}catch(e){return {e:'jserror',msg:String(e&&e.message||e)};}})()";
+        String js = ClaimScripts.tickScript(state);
         final int seq = pageSeq;
         waitingTickResult = true;
         tickSentAt = now;
@@ -416,7 +383,11 @@ public class ClaimEngine {
         JSONObject r;
         try {
             String v = value;
-            if (v.startsWith("\"")) v = new JSONArray("[" + v + "]").getString(0);
+            if (v.startsWith("\"")) {
+                String dec = Util.decodeJsString(v);
+                if (dec == null) { scheduleTick(TICK_LOADING_MS); return; }
+                v = dec;
+            }
             r = new JSONObject(v);
         } catch (Exception e) {
             scheduleTick(TICK_LOADING_MS);
@@ -429,41 +400,41 @@ public class ClaimEngine {
         long now = System.currentTimeMillis();
         Game g = queue.get(idx);
 
-        if ("clickedGet".equals(e)) {
+        if (Protocol.E_CLICKED_GET.equals(e)) {
             listener.onLog("已点击「" + r.optString("label", "Get") + "」，等待结算窗口…");
             Prefs.onLoginSuccess(ctx, "");
             CookieStore.snapshotCurrentAccount(ctx);
             g.statusText = "已点「获取」，等待结算…";
             listener.onGameUpdate(g);
             deadline = Math.max(deadline, now + EXTEND_ON_CLICK_MS);
-        } else if ("carterror".equals(e)) {
+        } else if (Protocol.E_CARTERROR.equals(e)) {
             finishGame("failed", "Epic 购物车异常（「购物车遇到了问题」）：请打开商店 → 购物车清空过期商品后再试");
             return;
-        } else if ("clickedOrder".equals(e)) {
+        } else if (Protocol.E_CLICKED_ORDER.equals(e)) {
             boolean retry = r.optBoolean("retry", false);
             String label = r.optString("label", "Add to library");
             listener.onLog((retry ? "重试点击「" : "已点击「") + label + "」，等待订单确认…");
             g.statusText = "已点「" + label + "」，等待确认…";
             listener.onGameUpdate(g);
             deadline = Math.max(deadline, now + EXTEND_ON_CLICK_MS);
-        } else if ("clickedConsent".equals(e)) {
+        } else if (Protocol.E_CLICKED_CONSENT.equals(e)) {
             listener.onLog("已点击「I Accept」");
-        } else if ("clicked".equals(e)) {
-            listener.onLog("处理弹窗：" + whatText(r.optString("what")));
+        } else if (Protocol.E_CLICKED.equals(e)) {
+            listener.onLog("处理弹窗：" + ClaimTexts.whatText(r.optString("what")));
             deadline = Math.max(deadline, now + 60_000);
-        } else if ("retryGet".equals(e)) {
+        } else if (Protocol.E_RETRY_GET.equals(e)) {
             listener.onLog("「获取」那一下似乎没生效，重试一次");
-        } else if ("done".equals(e)) {
+        } else if (Protocol.E_DONE.equals(e)) {
             Prefs.onLoginSuccess(ctx, "");
             CookieStore.snapshotCurrentAccount(ctx);
-            finishGame("claimed", "已领取成功");
+            finishGame(Protocol.S_CLAIMED, "已领取成功");
             return;
-        } else if ("owned".equals(e)) {
+        } else if (Protocol.E_OWNED.equals(e)) {
             Prefs.onLoginSuccess(ctx, "");
             CookieStore.snapshotCurrentAccount(ctx);
-            finishGame("existed", "已在库中，无需领取");
+            finishGame(Protocol.S_EXISTED, "已在库中，无需领取");
             return;
-        } else if ("signedout".equals(e)) {
+        } else if (Protocol.E_SIGNEDOUT.equals(e)) {
             String why = r.optString("why", "");
             // 新注册账号的商品页首屏可能先显示 isloggedin=false，等页面脚本水合完成后会变成 true。
             // 这种弱信号先等一会儿再判断，避免刚切号/新账号被误判成登录失效。
@@ -474,50 +445,38 @@ public class ClaimEngine {
                     return;
                 }
             }
-            try {
-                String dbgUrl = wv.getUrl();
-                String dbgTitle = wv.getTitle();
-                String ck = android.webkit.CookieManager.getInstance().getCookie("https://store.epicgames.com");
-                java.util.TreeSet<String> names = new java.util.TreeSet<>();
-                if (ck != null) {
-                    for (String part : ck.split(";")) {
-                        int eq = part.indexOf('=');
-                        if (eq > 0) names.add(part.substring(0, eq).trim());
-                    }
-                }
-                Prefs.log(ctx, "DEBUG signedout url=" + dbgUrl + " title=" + dbgTitle + " why=" + why + " cookies=" + names);
-            } catch (Throwable ignored) {}
+            Prefs.log(ctx, "登录状态异常（why=" + why + "），已按未登录处理");
             Prefs.setLogin(ctx, false, "");
             finishGame("signedout", "未登录或登录已过期");
             abort("登录已失效，请重新登录 Epic 账号");
             return;
-        } else if ("unavailable".equals(e)) {
-            finishGame("skipped", "当前地区/平台不可用，已跳过");
+        } else if (Protocol.E_UNAVAILABLE.equals(e)) {
+            finishGame(Protocol.S_SKIPPED, "当前地区/平台不可用，已跳过");
             return;
-        } else if ("needbase".equals(e)) {
-            finishGame("skipped", "需要基础游戏，已跳过");
+        } else if (Protocol.E_NEEDBASE.equals(e)) {
+            finishGame(Protocol.S_SKIPPED, "需要基础游戏，已跳过");
             return;
-        } else if ("pageerror".equals(e)) {
-            finishGame("pageerror", "Epic 提示内容暂时不可用，稍后会重试");
+        } else if (Protocol.E_PAGEERROR.equals(e)) {
+            finishGame("pageerror", "Epic 提示内容暂时不可用，本次未完成，稍后重新领取再试");
             return;
-        } else if ("notfound".equals(e)) {
+        } else if (Protocol.E_NOTFOUND.equals(e)) {
             finishGame("notfound", "未找到商品页面");
             return;
-        } else if ("priced".equals(e)) {
+        } else if (Protocol.E_PRICED.equals(e)) {
             finishGame("notfree", "该游戏当前不是免费状态");
             return;
-        } else if ("notfree".equals(e)) {
+        } else if (Protocol.E_NOTFREE.equals(e)) {
             finishGame("notfree", "结算金额不是 0（" + r.optString("msg") + "），已停止下单");
             return;
-        } else if ("refused".equals(e)) {
+        } else if (Protocol.E_REFUSED.equals(e)) {
             finishGame("refused", "结算按钮变成了付费按钮（" + r.optString("msg") + "），已停止");
             return;
-        } else if ("user".equals(e)) {
+        } else if (Protocol.E_USER.equals(e)) {
             handleUser(r.optString("k"), r.optString("msg"), now, r);
             if (gameOver) return;
-        } else if ("jserror".equals(e)) {
+        } else if (Protocol.E_JSERROR.equals(e)) {
             listener.onLog("页面脚本异常：" + r.optString("msg"));
-        } else if ("noengine".equals(e)) {
+        } else if (Protocol.E_NOENGINE.equals(e)) {
             injectEngine();
             return;
         } else {
@@ -526,24 +485,28 @@ public class ClaimEngine {
             if (tickPosted) return;   // handleIdle 已触发自动刷新，沿用刷新后的延迟
         }
         long delay = TICK_IDLE_MS;
-        if ("clickedGet".equals(e) || "clickedOrder".equals(e) || "clickedConsent".equals(e)
-                || "clicked".equals(e) || "retryGet".equals(e) || "user".equals(e) || "jserror".equals(e)) {
+        if (Protocol.E_CLICKED_GET.equals(e) || Protocol.E_CLICKED_ORDER.equals(e) || Protocol.E_CLICKED_CONSENT.equals(e)
+                || Protocol.E_CLICKED.equals(e) || Protocol.E_RETRY_GET.equals(e) || Protocol.E_USER.equals(e) || Protocol.E_JSERROR.equals(e)) {
             delay = TICK_ACTIVE_MS;
-        } else if ("post".equals(r.optString("note", "")) || "ordered-wait".equals(r.optString("note", ""))
-                || "freebtn-gone".equals(r.optString("note", "")) || r.optString("note", "").startsWith("paidlabel")) {
-            delay = TICK_LOADING_MS;
+        } else {
+            String noteNow = r.optString("note", "");
+            if (Protocol.N_POST.equals(noteNow) || Protocol.N_ORDERED_WAIT.equals(noteNow)
+                    || Protocol.N_FREEBTN_GONE.equals(noteNow) || Protocol.isPaidLabel(noteNow)) {
+                delay = TICK_LOADING_MS;
+            }
         }
         scheduleTick(delay);
     }
 
     private void handleUser(String kind, String msg, long now, JSONObject r) {
-        boolean isNew = lastUserKind == null;
-        lastUserKind = kind == null ? "" : kind;
+        String k = kind == null ? "" : kind;
+        boolean isNew = lastUserKind == null || !lastUserKind.equals(k);
+        lastUserKind = k;
         if (isNew) {
             userSince = now;
             String text;
-            if ("captcha".equals(kind)) text = "出现人机验证：请在下方浏览器页面里手动完成验证（完成前不会点击任何按钮）";
-            else if ("gate".equals(kind)) text = "Epic 要求先在页面上确认（年龄/内容提示）：请在页面里点「继续 / Continue」";
+            if (Protocol.K_CAPTCHA.equals(kind)) text = "出现人机验证：请在下方浏览器页面里手动完成验证（完成前不会点击任何按钮）";
+            else if (Protocol.K_GATE.equals(kind)) text = "Epic 要求先在页面上确认（年龄/内容提示）：请在页面里点「继续 / Continue」";
             else text = "出现安全验证：请在下方浏览器页面里手动完成验证（完成前不会点击任何按钮）";
             listener.onLog("⚠ " + text);
             listener.onUserAction(kind, text);
@@ -571,15 +534,16 @@ public class ClaimEngine {
             try {
                 JSONObject c = state.optJSONObject("clicked");
                 ordered = c != null && c.optLong("order", 0) > 0;
-            } catch (Exception ignored) {}
+            } catch (Exception e) { Util.warn("ClaimEngine", e); }
             if (ordered) {
-                boolean stuck = ("post".equals(note) && r.optInt("frames", -1) == 0 && r.optInt("dialogs", -1) == 0)
-                        || "ordered-wait".equals(note);
+                boolean stuck = (Protocol.N_POST.equals(note) && r.optInt("frames", -1) == 0 && r.optInt("dialogs", -1) == 0)
+                        || Protocol.N_ORDERED_WAIT.equals(note);
                 if (stuck) {
                     if (orderStuckSince == 0) orderStuckSince = now;
                     else if (now - orderStuckSince > 12_000) {
                         listener.onLog("安卓手游已提交订单，但页面一直卡在等待确认，跳过等待（结束后同步 Epic 库确认）");
-                        finishGame("claimed", "已提交领取（页面卡住，已跳过等待）");
+                        // 不直接记「已领取」：页面卡住时并未看到订单确认，先记为待确认，由库同步结果定性
+                        finishGame(Protocol.S_SUBMITTED, "已提交领取，等待库同步确认");
                         return;
                     }
                 } else {
@@ -587,7 +551,7 @@ public class ClaimEngine {
                 }
             }
         }
-        boolean paid = r.optBoolean("paid", false) || note.startsWith("paidlabel");
+        boolean paid = r.optBoolean("paid", false) || Protocol.isPaidLabel(note);
         if (paid) {
             if (paidSince == 0) paidSince = now;
             else if (now - paidSince > PAID_GRACE_MS) {
@@ -600,7 +564,7 @@ public class ClaimEngine {
         if (!note.equals(lastNote) || now - lastNoteAt > 15_000) {
             lastNote = note;
             lastNoteAt = now;
-            String d = describeIdle(r, note);
+            String d = ClaimTexts.describeIdle(r, note);
             if (d != null) listener.onLog(d);
         }
 
@@ -611,12 +575,12 @@ public class ClaimEngine {
                 stuckSince = now;
             } else if (now - stuckSince >= STUCK_REFRESH_MS) {
                 if (autoReloads < MAX_AUTO_REFRESH) {
-                    String d = describeIdle(r, note);
+                    String d = ClaimTexts.describeIdle(r, note);
                     autoRefreshStuck(d != null ? d : "等待页面响应");
                     return;
                 }
                 // 自动刷新次数已用完仍卡住：直接判定超时，不再空等剩余时限
-                listener.onLog("页面卡在「" + describeIdleOrFallback(r, note) + "」，已自动刷新 "
+                listener.onLog("页面卡在「" + ClaimTexts.describeIdleOrFallback(r, note) + "」，已自动刷新 "
                         + MAX_AUTO_REFRESH + " 次仍失败，判定超时（可稍后手动领取）");
                 finishGame("timeout", "页面卡住，自动刷新 " + MAX_AUTO_REFRESH
                         + " 次仍超时（可稍后手动领取）");
@@ -631,11 +595,11 @@ public class ClaimEngine {
     /** 哪些等待状态属于「页面卡住、刷新一下可能恢复」；验证码、结算确认、付费判断不在这里刷新。 */
     private boolean isStuckRefreshable(JSONObject r, String note) {
         if (userSince > 0) return false;
-        if ("nobtn".equals(note) || "loading".equals(note) || "gate-loading".equals(note) || "freebtn-gone".equals(note)) return true;
-        if (note != null && note.startsWith("btn:")) return true;
+        if (Protocol.N_NOBTN.equals(note) || Protocol.N_LOADING.equals(note) || Protocol.N_GATE_LOADING.equals(note) || Protocol.N_FREEBTN_GONE.equals(note)) return true;
+        if (note != null && note.startsWith(Protocol.N_BTN_PREFIX)) return true;
         // 点过「获取」后既没有弹窗也没有 iframe 的短暂空白交给 retryGet 处理；这里只兜底页面根本没响应的情况。
         // 安卓手游直接下单页没有「获取」按钮，C.get 在进入页面时就会被置上；只要还没点下单，空白/卡住也允许自动刷新。
-        if ("post".equals(note) && r != null && r.optInt("dialogs", 0) == 0 && r.optInt("frames", 0) == 0) {
+        if (Protocol.N_POST.equals(note) && r != null && r.optInt("dialogs", 0) == 0 && r.optInt("frames", 0) == 0) {
             long getAt = 0, orderAt = 0;
             try {
                 JSONObject c = state.optJSONObject("clicked");
@@ -643,37 +607,11 @@ public class ClaimEngine {
                     getAt = c.optLong("get", 0);
                     orderAt = c.optLong("order", 0);
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) { Util.warn("ClaimEngine", e); }
             if (getAt == 0) return true;
             return state.optBoolean("direct", false) && orderAt == 0;
         }
         return false;
-    }
-
-    private String describeIdleOrFallback(JSONObject r, String note) {
-        String d = describeIdle(r, note);
-        return d != null ? d : "等待页面响应";
-    }
-
-    private String describeIdle(JSONObject r, String note) {
-        if (note.equals("nobtn")) return "等待购买按钮出现…";
-        if (note.equals("loading")) return "页面还在加载…";
-        if (note.equals("gate-loading")) return "等待 Epic 的页面确认框…";
-        if (note.equals("gate-clicked")) return "已点「继续」，等待页面刷新…";
-        if (note.equals("ordered-wait")) return "订单提交中，等待 Epic 确认…";
-        if (note.equals("freebtn-gone")) return "结算按钮暂时不可用，等待…";
-        if (note.equals("post")) return "等待结算弹窗…（对话框 " + r.optInt("dialogs", 0) + " / iframe " + r.optInt("frames", 0) + "）";
-        if (note.startsWith("paidlabel:")) return "结算按钮显示为「" + note.substring(10) + "」，等待免费价…";
-        if (note.startsWith("btn:")) return "购买按钮文案：" + note.substring(4) + "（等待变成可领取状态）";
-        return null;
-    }
-
-    private String whatText(String what) {
-        if ("gateContinue".equals(what)) return "继续（年龄 / 内容确认）";
-        if ("deviceNotSupported".equals(what)) return "设备不受支持提示 → 继续";
-        if ("yesBuyNow".equals(what)) return "确认仍要购买（包含已有内容）";
-        if ("eula".equals(what)) return "同意最终用户许可协议";
-        return what;
     }
 
     private void finishGame(String status, String text) {
@@ -684,30 +622,37 @@ public class ClaimEngine {
         g.status = status;
         g.statusText = text;
         boolean hold = false;
-        if ("claimed".equals(status)) {
+        if (Protocol.S_CLAIMED.equals(status)) {
             nClaimed++;
-            Prefs.markClaimed(ctx, g.id, g.title, "claimed");
+            Prefs.markClaimed(ctx, g.id, g.title, Protocol.S_CLAIMED);
             g.statusText = "已领取成功".equals(text) ? "已领取" : text;
-            Prefs.setGameResult(ctx, g.id, g.title, "claimed", g.statusText);
+            Prefs.setGameResult(ctx, g.id, g.title, Protocol.S_CLAIMED, g.statusText);
             listener.onLog("✅ 已领取：" + g.title);
             listener.onProgress("已领取：" + g.title);
-        } else if ("existed".equals(status)) {
+        } else if (Protocol.S_EXISTED.equals(status)) {
             nExisted++;
-            Prefs.markClaimed(ctx, g.id, g.title, "existed");
+            Prefs.markClaimed(ctx, g.id, g.title, Protocol.S_EXISTED);
             g.statusText = "已在库中";
-            Prefs.setGameResult(ctx, g.id, g.title, "existed", "已在 Epic 库中");
+            Prefs.setGameResult(ctx, g.id, g.title, Protocol.S_EXISTED, "已在 Epic 库中");
             listener.onLog("已在库中，跳过：" + g.title);
             listener.onProgress("已在库中：" + g.title);
-        } else if ("skipped".equals(status)) {
+        } else if (Protocol.S_SUBMITTED.equals(status)) {
+            nPending++;
+            g.statusText = text;
+            // 只记待确认结果，不写 claimed；库同步匹配到后会由同步流程改成 existed
+            Prefs.setGameResult(ctx, g.id, g.title, Protocol.S_PENDING, text);
+            listener.onLog("⏳ 已提交领取：" + g.title + "（" + text + "）");
+            listener.onProgress("已提交待确认：" + g.title);
+        } else if (Protocol.S_SKIPPED.equals(status)) {
             nSkipped++;
-            Prefs.setGameResult(ctx, g.id, g.title, "skipped", text);
+            Prefs.setGameResult(ctx, g.id, g.title, Protocol.S_SKIPPED, text);
             // 需要基础游戏 / 当前地区或平台不可用这类跳过项：自动设为「不领取」，下次不再被选中重试
             Prefs.setSkipped(ctx, g.id, true);
             listener.onLog("⏭ 跳过：" + g.title + "（" + text + "），已设为不领取");
             listener.onProgress("已跳过：" + g.title);
         } else {
             nFailed++;
-            Prefs.setGameResult(ctx, g.id, g.title, "failed", text);
+            Prefs.setGameResult(ctx, g.id, g.title, Protocol.S_FAILED, text);
             listener.onLog("❌ " + g.title + "：" + text);
             listener.onProgress("未完成：" + g.title);
             hold = holdOnError && isManualStatus(status);
@@ -731,14 +676,7 @@ public class ClaimEngine {
     }
 
     private String summary(String reason) {
-        StringBuilder sb = new StringBuilder();
-        if (nClaimed > 0) sb.append("成功领取 ").append(nClaimed).append(" 个");
-        if (nExisted > 0) { if (sb.length() > 0) sb.append("，"); sb.append("已在库中 ").append(nExisted).append(" 个"); }
-        if (nSkipped > 0) { if (sb.length() > 0) sb.append("，"); sb.append("跳过 ").append(nSkipped).append(" 个"); }
-        if (nFailed > 0) { if (sb.length() > 0) sb.append("，"); sb.append("未完成 ").append(nFailed).append(" 个"); }
-        if (sb.length() == 0) sb.append("没有处理任何游戏");
-        if (reason != null && reason.length() > 0) sb.append("（").append(reason).append("）");
-        return sb.toString();
+        return ClaimTexts.summary(nClaimed, nExisted, nSkipped, nPending, nFailed, reason);
     }
 
     private void abort(String reason) {
@@ -749,7 +687,7 @@ public class ClaimEngine {
         holding = false;
         for (int i = idx + 1; i < queue.size(); i++) {
             Game g = queue.get(i);
-            g.status = "notrun";
+            g.status = Protocol.S_NOTRUN;
             g.statusText = "流程提前中止，未尝试";
             listener.onGameUpdate(g);
         }
@@ -758,7 +696,7 @@ public class ClaimEngine {
         if (wasRunning) {
             String s = summary(reason);
             listener.onLog("⏹ " + s);
-            listener.onFinished(s, nClaimed, nExisted, nFailed);
+            listener.onFinished(s, nClaimed, nExisted, nFailed, nPending);
         }
     }
 
@@ -769,6 +707,6 @@ public class ClaimEngine {
         running = false;
         String s = summary(null);
         listener.onLog("⏹ 本次运行结束：" + s);
-        listener.onFinished(s, nClaimed, nExisted, nFailed);
+        listener.onFinished(s, nClaimed, nExisted, nFailed, nPending);
     }
 }

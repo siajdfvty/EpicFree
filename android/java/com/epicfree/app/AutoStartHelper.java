@@ -8,6 +8,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 
+import java.util.Locale;
+
 /**
  * 国产系统「自启动」权限检测与跳转。
  * Android 没有统一的自启动权限 API：vivo / iQOO 可读取系统 provider 判断当前开关，
@@ -84,16 +86,15 @@ public final class AutoStartHelper {
                     if (state == 1) return DENIED;
                 }
             }
-        } catch (Throwable ignored) {
-        } finally {
-            try { if (c != null) c.close(); } catch (Throwable ignored) {}
+        } catch (Throwable e) { Util.warn("AutoStartHelper", e); } finally {
+            try { if (c != null) c.close(); } catch (Throwable e) { Util.warn("AutoStartHelper", e); }
         }
         return UNKNOWN;
     }
 
     public static boolean isVivoFamily() {
-        String m = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase();
-        String b = Build.BRAND == null ? "" : Build.BRAND.toLowerCase();
+        String m = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase(Locale.ROOT);
+        String b = Build.BRAND == null ? "" : Build.BRAND.toLowerCase(Locale.ROOT);
         return m.contains("vivo") || m.contains("iqoo") || b.contains("vivo") || b.contains("iqoo");
     }
 
@@ -144,8 +145,7 @@ public final class AutoStartHelper {
                 i.putExtra("pkg_name", pkg);
                 ctx.startActivity(i);
                 return true;
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable e) { Util.warn("AutoStartHelper", e); }
         }
         return false;
     }
@@ -162,40 +162,40 @@ public final class AutoStartHelper {
     }
 
     private static boolean isXiaomiFamily() {
-        String m = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER).toLowerCase();
-        String b = (Build.BRAND == null ? "" : Build.BRAND).toLowerCase();
+        String m = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER).toLowerCase(Locale.ROOT);
+        String b = (Build.BRAND == null ? "" : Build.BRAND).toLowerCase(Locale.ROOT);
         return m.contains("xiaomi") || m.contains("redmi") || b.contains("xiaomi")
                 || b.contains("redmi") || b.contains("poco");
     }
 
     private static boolean isOppoFamily() {
-        String m = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER).toLowerCase();
-        String b = (Build.BRAND == null ? "" : Build.BRAND).toLowerCase();
+        String m = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER).toLowerCase(Locale.ROOT);
+        String b = (Build.BRAND == null ? "" : Build.BRAND).toLowerCase(Locale.ROOT);
         return m.contains("oppo") || m.contains("realme") || m.contains("oneplus")
                 || b.contains("oppo") || b.contains("realme") || b.contains("oneplus");
     }
 
     private static boolean isHuaweiFamily() {
-        String m = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER).toLowerCase();
-        String b = (Build.BRAND == null ? "" : Build.BRAND).toLowerCase();
+        String m = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER).toLowerCase(Locale.ROOT);
+        String b = (Build.BRAND == null ? "" : Build.BRAND).toLowerCase(Locale.ROOT);
         return m.contains("huawei") || b.contains("huawei");
     }
 
     private static boolean isHonorFamily() {
-        String m = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER).toLowerCase();
-        String b = (Build.BRAND == null ? "" : Build.BRAND).toLowerCase();
+        String m = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER).toLowerCase(Locale.ROOT);
+        String b = (Build.BRAND == null ? "" : Build.BRAND).toLowerCase(Locale.ROOT);
         return m.contains("honor") || b.contains("honor") || m.contains("hihonor") || b.contains("hihonor");
     }
 
     private static boolean isSamsungFamily() {
-        String m = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER).toLowerCase();
-        String b = (Build.BRAND == null ? "" : Build.BRAND).toLowerCase();
+        String m = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER).toLowerCase(Locale.ROOT);
+        String b = (Build.BRAND == null ? "" : Build.BRAND).toLowerCase(Locale.ROOT);
         return m.contains("samsung") || b.contains("samsung");
     }
 
     private static boolean isMeizuFamily() {
-        String m = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER).toLowerCase();
-        String b = (Build.BRAND == null ? "" : Build.BRAND).toLowerCase();
+        String m = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER).toLowerCase(Locale.ROOT);
+        String b = (Build.BRAND == null ? "" : Build.BRAND).toLowerCase(Locale.ROOT);
         return m.contains("meizu") || b.contains("meizu");
     }
 }

@@ -88,7 +88,7 @@ public final class EpicApi {
                 while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
                 body = new String(bo.toByteArray(), StandardCharsets.UTF_8);
             } finally {
-                try { in.close(); } catch (Exception ignored) {}
+                try { in.close(); } catch (Exception e) { Util.warn("EpicApi", e); }
             }
         }
         c.disconnect();
@@ -136,8 +136,9 @@ public final class EpicApi {
                 if (cnOk) g.regionBlocked = true;
                 out.add(g);
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
             // 美区补拉失败不影响国区周免
+            Util.warn("EpicApi", e);
         }
         if (!cnOk && out.isEmpty() && cnErr != null) throw cnErr;
         return out;
@@ -167,12 +168,11 @@ public final class EpicApi {
             if (el == null) continue;
             JSONObject promo = el.optJSONObject("promotions");
             if (promo == null) continue;
-            JSONArray groups = promo.optJSONArray("promotionalOffers");
-            if (groups == null || groups.length() == 0) continue;
 
             long start = 0, end = 0;
-            boolean freeNow = false;
-            for (int g = 0; g < groups.length() && !freeNow; g++) {
+            boolean freeNow = false, upcoming = false;
+            JSONArray groups = promo.optJSONArray("promotionalOffers");
+            for (int g = 0; groups != null && g < groups.length() && !freeNow; g++) {
                 JSONObject grp = groups.optJSONObject(g);
                 if (grp == null) continue;
                 JSONArray offers = grp.optJSONArray("promotionalOffers");
@@ -192,7 +192,31 @@ public final class EpicApi {
                     }
                 }
             }
-            if (!freeNow) continue;
+            if (!freeNow) {
+                // 当前没有免费档期时，再读取尚未开始的免费档期（与 v1.4 一样显示「即将开始」）
+                JSONArray upGroups = promo.optJSONArray("upcomingPromotionalOffers");
+                for (int g = 0; upGroups != null && g < upGroups.length() && !upcoming; g++) {
+                    JSONObject grp = upGroups.optJSONObject(g);
+                    if (grp == null) continue;
+                    JSONArray offers = grp.optJSONArray("promotionalOffers");
+                    if (offers == null) continue;
+                    for (int k = 0; k < offers.length(); k++) {
+                        JSONObject of = offers.optJSONObject(k);
+                        if (of == null) continue;
+                        JSONObject ds = of.optJSONObject("discountSetting");
+                        if (ds == null || ds.optInt("discountPercentage", -1) != 0) continue;
+                        long s = parseTime(of.optString("startDate", ""));
+                        long e = parseTime(of.optString("endDate", ""));
+                        if (s > now && e > s) {
+                            upcoming = true;
+                            start = s;
+                            end = e;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!freeNow && !upcoming) continue;
 
             String offerType = el.optString("offerType", "");
             boolean addon = isAddonType(offerType);
@@ -228,7 +252,7 @@ public final class EpicApi {
                     g.currency = tp.optString("currencyCode", "CNY");
                 }
             }
-            g.upcoming = false;
+            g.upcoming = upcoming;
             g.seenMs = now;
             // 同一 slug 去重
             boolean dup = false;
@@ -238,6 +262,8 @@ public final class EpicApi {
 
         Collections.sort(out, new Comparator<Game>() {
             @Override public int compare(Game a, Game b) {
+                if (a.upcoming != b.upcoming) return a.upcoming ? 1 : -1;
+                if (a.upcoming) return Long.compare(a.startMs, b.startMs);
                 return Long.compare(a.endMs, b.endMs);
             }
         });
@@ -391,7 +417,9 @@ public final class EpicApi {
             for (JSONObject po : ordered) {
                 if (parseTime(po.optString("purchaseStateEffectiveDate", "")) <= now) started++;
             }
-            int idx = Math.max(started - 1, 0);
+            // 没有任何已生效档期时不能拿 purchase[0] 兜底：那可能是未来的预约档期，应等开始后再出现
+            if (started == 0) continue;
+            int idx = started - 1;
             JSONObject cur = ordered.get(idx);
             if (!"Claim".equals(cur.optString("purchaseType", ""))) continue;
             JSONObject next = idx + 1 < ordered.size() ? ordered.get(idx + 1) : null;
@@ -400,7 +428,10 @@ public final class EpicApi {
             JSONObject disc = cur.optJSONObject("discount");
             if (disc != null) end = parseTime(disc.optString("discountEndDate", ""));
             if (end == 0 && next != null) end = parseTime(next.optString("purchaseStateEffectiveDate", ""));
+            // 接口给出了明确的结束时间且已经过期：直接丢弃，不再用兜底时间把它续命
+            if (end > 0 && end <= now) continue;
             long start = parseTime(cur.optString("purchaseStateEffectiveDate", ""));
+            if (start > now) continue;
 
             Game g = new Game();
             g.kind = "mobile";
@@ -410,7 +441,8 @@ public final class EpicApi {
             g.slug = slug;
             g.title = title + "（" + pName + "）";
             g.startMs = start > 0 ? start : now;
-            g.endMs = end > now ? end : now + 7L * 24 * 3600 * 1000;
+            // 只有接口完全没给结束时间（end==0）时才用 7 天兜底，明确的时间保持原样
+            g.endMs = end > 0 ? end : now + 7L * 24 * 3600 * 1000;
             g.url = STORE_BASE + "/p/" + slug;
             g.directUrl = "";
             String img = "";
@@ -448,6 +480,8 @@ public final class EpicApi {
             if (slug.isEmpty() || isMobileSlug(slug)) continue;
 
             long start = 0, end = 0;
+            boolean activeWindow = false;
+            boolean futureWindow = false;
             JSONArray po = el.optJSONArray("po");
             if (po != null) {
                 for (int k = 0; k < po.length(); k++) {
@@ -456,11 +490,16 @@ public final class EpicApi {
                     if (win.optInt(2, -1) != 0) continue;
                     long s = parseTime(win.optString(0, ""));
                     long e = parseTime(win.optString(1, ""));
-                    if (e > now) { start = s; end = e; break; }
+                    if (s > now && e > s) { futureWindow = true; continue; }
+                    if (s <= now && e > now) { start = s; end = e; activeWindow = true; break; }
                 }
             }
+            // 只有未来档期、当前没有生效窗口：先不显示，等促销真正开始后再由下次刷新纳入
+            if (!activeWindow && futureWindow) continue;
             if (end == 0) end = parseTime(el.optString("re", ""));
-            if (end <= now) end = now + 3L * 24 * 3600 * 1000;
+            // 有明确结束时间且已过期：直接丢弃；只有完全拿不到结束时间时才用 3 天兜底
+            if (end > 0 && end <= now) continue;
+            if (end == 0) end = now + 3L * 24 * 3600 * 1000;
             if (start <= 0) start = now - 60_000L;
 
             Game g = new Game();
@@ -556,14 +595,14 @@ public final class EpicApi {
 
     public static long parseTime(String s) {
         if (s == null || s.length() == 0) return 0;
-        try { return Instant.parse(s).toEpochMilli(); } catch (Exception ignored) {}
-        try { return OffsetDateTime.parse(s).toInstant().toEpochMilli(); } catch (Exception ignored) {}
+        try { return Instant.parse(s).toEpochMilli(); } catch (Exception e) { Util.warn("EpicApi", e); }
+        try { return OffsetDateTime.parse(s).toInstant().toEpochMilli(); } catch (Exception e) { Util.warn("EpicApi", e); }
         try {
             java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
             f.setTimeZone(TimeZone.getTimeZone("UTC"));
             Date d = f.parse(s);
             return d == null ? 0 : d.getTime();
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("EpicApi", e); }
         return 0;
     }
 }

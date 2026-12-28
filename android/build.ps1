@@ -7,13 +7,15 @@ param(
     [string]$Jdk       = $env:JAVA_HOME,
     [string]$OutDir    = (Split-Path -Parent $PSScriptRoot),
     [string]$AppName   = "Epic喜加一",
-    [int]$VersionCode  = 22,
-    [string]$VersionName = "1.6"
+    [int]$VersionCode  = 23,
+    [string]$VersionName = "1.6.1"
 )
 
 $ErrorActionPreference = "Stop"
 if (-not $Sdk) { throw "未指定 Android SDK 目录：请设置环境变量 ANDROID_HOME，或用 -Sdk 传入（需包含 platforms\android-34 与 build-tools\34.0.0）" }
 if (-not $Jdk) { throw "未指定 JDK 17 目录：请设置环境变量 JAVA_HOME，或用 -Jdk 传入" }
+if (-not (Test-Path $Sdk))  { throw "找不到 Android SDK：$Sdk（可用 -Sdk 或环境变量 ANDROID_HOME 指定）" }
+if (-not (Test-Path $Jdk))  { throw "找不到 JDK：$Jdk（可用 -Jdk 或环境变量 JAVA_HOME 指定）" }
 $src = $PSScriptRoot
 $bt = Join-Path $Sdk "build-tools\34.0.0"
 $androidJar = Join-Path $Sdk "platforms\android-34\android.jar"
@@ -29,7 +31,7 @@ $apksignerJar = Join-Path $bt "lib\apksigner.jar"
 $ksPass = "epicfree-demo-pass"
 $ksAlias = "epicfree"
 
-$work = Join-Path $env:TEMP "epicfree_android_build"
+$work = Join-Path $env:TEMP ("epicfree_android_build_" + $PID)
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory -Force -Path "$work\src", "$work\gen", "$work\classes", "$work\dex" | Out-Null
 Copy-Item "$src\AndroidManifest.xml" "$work\src\" -Force
@@ -75,7 +77,7 @@ New-Item -ItemType Directory -Force -Path "$work\keystore" | Out-Null
 if (Test-Path "$src\keystore\epicfree.jks") { Copy-Item "$src\keystore\epicfree.jks" $keystore -Force }
 if (-not (Test-Path $keystore)) {
     & $keytool -genkeypair -keystore $keystore -alias $ksAlias -keyalg RSA -keysize 2048 -validity 10000 `
-        -storepass $ksPass -keypass $ksPass -dname "CN=EpicFree, OU=EpicFree, O=EpicFree, C=CN"
+        -storepass $ksPass -keypass $ksPass -dname "CN=EpicFree, OU=EpicFree, O=EpicFree, L=Dongguan, C=CN"
     if ($LASTEXITCODE -ne 0) { throw "生成签名证书失败" }
 }
 $finalApk = "$work\app-release.apk"
@@ -95,3 +97,4 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $dest = Join-Path $OutDir "$AppName.apk"
 Copy-Item $finalApk $dest -Force
 Write-Host "OK -> $dest  ($([math]::Round((Get-Item $dest).Length/1KB,1)) KB)"
+if ($work -and (Test-Path $work)) { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }

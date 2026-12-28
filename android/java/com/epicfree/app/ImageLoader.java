@@ -89,7 +89,7 @@ public final class ImageLoader {
                     fo.write(data);
                     fo.close();
                     trimDiskCache(dir, f);
-                } catch (Exception ignored) {}
+                } catch (Exception e) { Util.warn("ImageLoader", e); }
             }
             if (data == null || data.length == 0) return null;
             BitmapFactory.Options o = new BitmapFactory.Options();
@@ -124,7 +124,7 @@ public final class ImageLoader {
                 long len = x.length();
                 if (x.delete()) { total -= len; count--; }
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable e) { Util.warn("ImageLoader", e); }
     }
 
     private static byte[] readAll(File f) {

@@ -28,6 +28,10 @@ public final class LibrarySync {
         void onDone(boolean ok, int count, int matched, String err);
     }
 
+    public interface ProgressListener {
+        void onProgress(int pages, int count);
+    }
+
     static final String SYNC_URL = "https://accounts.epicgames.com/account/transactions/purchases";
     private static final long TIMEOUT_MS = 45_000L;
 
@@ -37,8 +41,18 @@ public final class LibrarySync {
     private boolean running = false;
     private boolean destroyed = false;
     private long startAt = 0;
+    private long timeoutMs = TIMEOUT_MS;
+    private ProgressListener progressListener;
     private Callback cb;
     private List<Game> focus;
+
+    public void setTimeoutMs(long ms) {
+        if (ms > 0) timeoutMs = ms;
+    }
+
+    public void setProgressListener(ProgressListener l) {
+        progressListener = l;
+    }
 
     /** 页面里跑：同源 fetch 订单历史接口，把每页 items[].description 收集到 window.__efSync.titles。 */
     static final String SYNC_JS =
@@ -91,7 +105,7 @@ public final class LibrarySync {
 
                 @Override public void onPageFinished(WebView view, String url) {
                     if (!running || destroyed) return;
-                    try { CookieManager.getInstance().flush(); } catch (Exception ignored) {}
+                    try { CookieManager.getInstance().flush(); } catch (Exception e) { Util.warn("LibrarySync", e); }
                     // 只有真正落在 accounts 的订单页才注入；/id/login 的地址里带 redirect_uri 参数同样含 accounts.epicgames.com，
                     // 以前用 contains 判断会在登录跳转页就提前请求订单接口，被挡成 403 报「没有权限读订单」。
                     Uri u = url == null ? null : Uri.parse(url);
@@ -100,7 +114,7 @@ public final class LibrarySync {
                     if (host.equals("accounts.epicgames.com") && path.startsWith("/account/")) {
                         H.postDelayed(() -> {
                             if (running && !destroyed) {
-                                try { web.evaluateJavascript(SYNC_JS, null); } catch (Throwable ignored) {}
+                                try { web.evaluateJavascript(SYNC_JS, null); } catch (Throwable e) { Util.warn("LibrarySync", e); }
                             }
                         }, 700);
                     }
@@ -113,14 +127,14 @@ public final class LibrarySync {
             return;
         }
         H.postDelayed(poll, 1500);
-        H.postDelayed(timeout, TIMEOUT_MS);
+        H.postDelayed(timeout, timeoutMs);
     }
 
     private final Runnable timeout = new Runnable() {
         @Override public void run() {
             if (!running || destroyed) return;
             String u = "";
-            try { if (web != null) u = web.getUrl(); } catch (Exception ignored) {}
+            try { if (web != null) u = web.getUrl(); } catch (Exception e) { Util.warn("LibrarySync", e); }
             if (u != null && u.contains("/id/login")) finish(false, 0, 0, "登录已过期，请重新登录 Epic");
             else finish(false, 0, 0, "同步超时");
         }
@@ -134,7 +148,7 @@ public final class LibrarySync {
                         "(function(){try{return window.__efSync?JSON.stringify(window.__efSync):null}catch(e){return null}})()",
                         value -> {
                             if (!running || destroyed) return;
-                            String inner = decodeJsString(value);
+                            String inner = Util.decodeJsString(value);
                             if (inner != null) {
                                 try {
                                     JSONObject o = new JSONObject(inner);
@@ -146,10 +160,12 @@ public final class LibrarySync {
                                             onSyncData(o);
                                         }
                                         return;
+                                    } else if (progressListener != null) {
+                                        progressListener.onProgress(o.optInt("pages", 0), o.optInt("count", 0));
                                     }
-                                } catch (Exception ignored) {}
+                                } catch (Exception e) { Util.warn("LibrarySync", e); }
                             }
-                            if (System.currentTimeMillis() - startAt > TIMEOUT_MS) {
+                            if (System.currentTimeMillis() - startAt > timeoutMs) {
                                 finish(false, 0, 0, "同步超时");
                                 return;
                             }
@@ -205,25 +221,19 @@ public final class LibrarySync {
         if (!running && cb == null) return;
         running = false;
         H.removeCallbacksAndMessages(null);
-        try { web.stopLoading(); } catch (Exception ignored) {}
+        try { web.stopLoading(); } catch (Exception e) { Util.warn("LibrarySync", e); }
         Callback c = cb;
         cb = null;
         if (!ok) Prefs.log(ctx, "Epic 库同步失败：" + err + "（已有数据不变）");
         if (c != null) c.onDone(ok, count, matched, err);
     }
 
-    /** evaluateJavascript 返回的是「JSON 字符串字面量」（带转义引号），解回普通字符串。 */
-    private static String decodeJsString(String value) {
-        if (value == null || value.equals("null") || value.length() == 0) return null;
-        try { return new JSONArray("[" + value + "]").getString(0); }
-        catch (Exception e) { return null; }
-    }
-
+    /** evaluateJavascript 返回值解码见 Util.decodeJsString。 */
     public void cancel() {
         destroyed = true;
         running = false;
         cb = null;
         H.removeCallbacksAndMessages(null);
-        try { web.stopLoading(); } catch (Exception ignored) {}
+        try { web.stopLoading(); } catch (Exception e) { Util.warn("LibrarySync", e); }
     }
 }

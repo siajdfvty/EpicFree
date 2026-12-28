@@ -34,7 +34,6 @@ public final class Web {
     public static final String LOGIN_URL =
             "https://www.epicgames.com/id/login?lang=en-US&noHostRedirect=true&redirectUrl=https%3A%2F%2Fstore.epicgames.com%2Fen-US%2Ffree-games&client_id=875a3b57d3a640a6b7f9b4e883463ab4";
     public static final String STORE_FREE_URL = "https://store.epicgames.com/en-US/free-games";
-    public static final String STORE_FREE_URL_EN = "https://store.epicgames.com/en-US/free-games";
 
     /** 用系统外部浏览器打开游戏页面；优先精确商品页，没有就按标题搜索。 */
     public static void openExternalBrowser(Context c, Game g) {
@@ -89,7 +88,7 @@ public final class Web {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         wv.setBackgroundColor(ctx.getColor(R.color.bg));   // 跟随系统浅色 / 深色模式，避免加载时闪出白/黑底
-        try { wv.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS); } catch (Exception ignored) {}
+        try { wv.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS); } catch (Exception e) { Util.warn("Web", e); }
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(wv, true);
@@ -105,7 +104,7 @@ public final class Web {
             cm.setCookie("https://store.epicgames.com",
                     "HasAcceptedAgeGates=USK:9007199254740991,general:18,EPIC SUGGESTED RATING:18; path=/; domain=store.epicgames.com; Secure");
             cm.flush();
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("Web", e); }
     }
 
     private static final Pattern HIDDEN_BLOCK_EXT = Pattern.compile(
@@ -128,8 +127,8 @@ public final class Web {
             s.setSupportZoom(false);
             s.setBuiltInZoomControls(false);
             s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        } catch (Exception ignored) {}
-        try { wv.resumeTimers(); } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("Web", e); }
+        try { wv.resumeTimers(); } catch (Exception e) { Util.warn("Web", e); }
     }
 
     private static WebResourceResponse emptyResponse() {
@@ -175,7 +174,7 @@ public final class Web {
             if (host.endsWith("google-analytics.com") || host.endsWith("googletagmanager.com")
                     || host.endsWith("doubleclick.net") || host.endsWith("hotjar.com")
                     || host.endsWith("connect.facebook.net")) return emptyResponse();
-        } catch (Throwable ignored) {}
+        } catch (Throwable e) { Util.warn("Web", e); }
         return null;
     }
 
@@ -190,7 +189,7 @@ public final class Web {
             if ("font".equals(dest) || "video".equals(dest) || "audio".equals(dest)) return emptyResponse();
             if (accept.startsWith("font/") || accept.startsWith("video/") || accept.startsWith("audio/")) return emptyResponse();
             if (MEDIA_BLOCK_EXT.matcher(urlPathLower(uri)).matches()) return emptyResponse();
-        } catch (Throwable ignored) {}
+        } catch (Throwable e) { Util.warn("Web", e); }
         return null;
     }
 
@@ -212,24 +211,34 @@ public final class Web {
 
         @Override
         public void onPageFinished(WebView view, String url) {
-            try { CookieManager.getInstance().flush(); } catch (Exception ignored) {}
+            try { CookieManager.getInstance().flush(); } catch (Exception e) { Util.warn("Web", e); }
         }
     }
 
-    /** 简单 WebChromeClient：让 alert/confirm/prompt 不阻塞页面脚本（默认实现返回 false 会弹系统框把 JS 挂住） */
+    /**
+     * 隐藏自动化 WebView 的 WebChromeClient：
+     * alert 没有决策分支，自动确认避免阻塞页面脚本；
+     * confirm / prompt 可能代表二次确认或输入，不自动点过（取消并写 Logcat），避免静默替用户同意。
+     */
     public static class BaseChrome extends WebChromeClient {
         @Override public boolean onJsAlert(WebView view, String url, String message, android.webkit.JsResult result) {
-            try { result.confirm(); } catch (Exception ignored) {}
+            try { result.confirm(); } catch (Exception e) { Util.warn("Web", e); }
             return true;
         }
 
         @Override public boolean onJsConfirm(WebView view, String url, String message, android.webkit.JsResult result) {
-            try { result.confirm(); } catch (Exception ignored) {}
+            try {
+                android.util.Log.w("EpicFree-Web", "已取消 JS confirm（不自动确认）: " + message);
+                result.cancel();
+            } catch (Exception e) { Util.warn("Web", e); }
             return true;
         }
 
         @Override public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, android.webkit.JsPromptResult result) {
-            try { result.confirm(); } catch (Exception ignored) {}
+            try {
+                android.util.Log.w("EpicFree-Web", "已取消 JS prompt（不自动确认）: " + message);
+                result.cancel();
+            } catch (Exception e) { Util.warn("Web", e); }
             return true;
         }
     }

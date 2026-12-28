@@ -56,7 +56,7 @@ public final class Scheduler {
         boolean exact;
         if (Build.VERSION.SDK_INT >= 31) {
             exact = false;
-            try { exact = am.canScheduleExactAlarms(); } catch (Exception ignored) {}
+            try { exact = am.canScheduleExactAlarms(); } catch (Exception e) { Util.warn("Scheduler", e); }
         } else {
             exact = true;
         }
@@ -98,7 +98,7 @@ public final class Scheduler {
                 am.cancel(pi);
                 pi.cancel();
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("Scheduler", e); }
     }
 
     /** 清除「自动领取未完成」标记并取消续跑闹钟；有标记且给了日志文案时记一条日志。 */

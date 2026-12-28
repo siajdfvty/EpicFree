@@ -14,7 +14,7 @@
         android:id="@+id/tvClaimTitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="自动领取"
+        android:text="@string/activity_claim_text_1"
         android:textColor="@color/text"
         android:textSize="20sp"
         android:textStyle="bold" />
@@ -24,7 +24,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:text="准备中…"
+        android:text="@string/activity_claim_text_2"
         android:textColor="@color/sub"
         android:textSize="13sp" />
 
@@ -65,7 +65,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:text="浏览器界面（自动操作中；点「手动接管」后可直接在这里手动点击）"
+        android:text="@string/activity_claim_text_3"
         android:textColor="@color/sub"
         android:textSize="11sp" />
 
@@ -108,7 +108,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="手动接管" />
+            android:text="@string/activity_claim_text_4" />
 
         <Space
             android:layout_width="6dp"
@@ -120,7 +120,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="刷新页面" />
+            android:text="@string/activity_claim_text_5" />
 
         <Space
             android:layout_width="6dp"
@@ -132,7 +132,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="去商店手动" />
+            android:text="@string/activity_claim_text_6" />
 
         <Space
             android:layout_width="6dp"
@@ -144,6 +144,6 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="停止" />
+            android:text="@string/activity_claim_text_7" />
     </LinearLayout>
 </LinearLayout>

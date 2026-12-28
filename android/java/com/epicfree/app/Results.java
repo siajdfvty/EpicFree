@@ -47,6 +47,8 @@ public final class Results {
                     Prefs.setGameResult(c, rg.id, rg.title, st, rg.statusText == null ? "" : rg.statusText);
                 } else if ("skipped".equals(st)) {
                     Prefs.setGameResult(c, rg.id, rg.title, "skipped", rg.statusText == null ? "" : rg.statusText);
+                } else if ("submitted".equals(st)) {
+                    Prefs.setGameResult(c, rg.id, rg.title, "pending", rg.statusText == null ? "" : rg.statusText);
                 } else {
                     Prefs.setGameResult(c, rg.id, rg.title, "failed", rg.statusText == null ? "" : rg.statusText);
                 }
@@ -75,6 +77,9 @@ public final class Results {
                     } else if ("skipped".equals(rs)) {
                         st = "skipped";
                         reason = rg.statusText == null || rg.statusText.length() == 0 ? "已跳过" : rg.statusText;
+                    } else if ("submitted".equals(rs)) {
+                        st = "pending";
+                        reason = rg.statusText == null || rg.statusText.length() == 0 ? "已提交领取，等待库同步确认" : rg.statusText;
                     } else {
                         st = "failed";
                         reason = rg.statusText == null || rg.statusText.length() == 0 ? "未完成" : rg.statusText;
@@ -96,6 +101,7 @@ public final class Results {
                     }
                     else if (logged && cached.hardRegionBlocked()) { st = "skipped"; reason = "当前账号所在地区不可领，已跳过"; }
                     else if ("skipped".equals(gst)) { st = "skipped"; reason = gtx.length() > 0 ? gtx : "已跳过"; }
+                    else if ("pending".equals(gst)) { st = "pending"; reason = gtx.length() > 0 ? gtx : "已提交领取，等待库同步确认"; }
                     else if ("failed".equals(gst)) { st = "failed"; reason = gtx.length() > 0 ? gtx : "未完成"; }
                     else if ("claimed".equals(gst) || "existed".equals(gst)) {
                         st = gst.equals("existed") ? "existed" : "claimed";
@@ -121,7 +127,9 @@ public final class Results {
             root.put("sync", syncNote == null ? "" : syncNote);
             root.put("items", items);
             Prefs.setLastResult(c, root.toString());
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            Prefs.log(c, "保存本次领取结果失败：" + e.getClass().getSimpleName() + " " + e.getMessage());
+        }
         return root;
     }
 }

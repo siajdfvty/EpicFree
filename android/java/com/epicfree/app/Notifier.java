@@ -23,10 +23,10 @@ public final class Notifier {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
-            NotificationChannel p = new NotificationChannel(CH_PROGRESS, "领取进度", NotificationManager.IMPORTANCE_LOW);
+            NotificationChannel p = new NotificationChannel(CH_PROGRESS, c.getString(R.string.channel_progress), NotificationManager.IMPORTANCE_LOW);
             p.setShowBadge(false);
             nm.createNotificationChannel(p);
-            NotificationChannel r = new NotificationChannel(CH_RESULT, "领取结果", NotificationManager.IMPORTANCE_DEFAULT);
+            NotificationChannel r = new NotificationChannel(CH_RESULT, c.getString(R.string.channel_result), NotificationManager.IMPORTANCE_DEFAULT);
             r.setShowBadge(true);
             nm.createNotificationChannel(r);
         }
@@ -64,7 +64,7 @@ public final class Notifier {
     public static Notification progress(Context c, String text) {
         ensureChannels(c);
         Notification.Builder b = nb(c, CH_PROGRESS)
-                .setContentTitle("Epic 喜加一")
+                .setContentTitle(c.getString(R.string.notif_title_app))
                 .setContentText(text)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -76,7 +76,7 @@ public final class Notifier {
         try {
             NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(ID_PROGRESS, progress(c, text));
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("Notifier", e); }
     }
 
     public static void result(Context c, String title, String text, boolean openClaim) {
@@ -90,7 +90,7 @@ public final class Notifier {
                     .setContentIntent(openClaim ? openClaim(c) : openMain(c));
             NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(ID_RESULT, b.build());
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("Notifier", e); }
     }
 
     /** 领取结束通知：点开进入「上一次领取结果」详情页，看领取了哪些、没领到的原因 */
@@ -100,34 +100,66 @@ public final class Notifier {
             Notification.Builder b = nb(c, CH_RESULT)
                     .setContentTitle(title)
                     .setContentText(text)
-                    .setStyle(new Notification.BigTextStyle().bigText(text + "\n点击查看领取结果和未领取原因"))
+                    .setStyle(new Notification.BigTextStyle().bigText(text + "\n" + c.getString(R.string.notif_detail_hint)))
+                    .setOnlyAlertOnce(true)
                     .setAutoCancel(true)
                     .setContentIntent(openResult(c));
             NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(ID_RESULT, b.build());
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("Notifier", e); }
     }
 
-    /** 需要人工验证 / 重新登录：点了直接进领取页（页面可见，用户可操作） */
+    /** 领取结束后的统一结果通知（领取页与后台服务共用）。 */
+    public static void resultForRun(Context c, String summary, int claimed, int existed, int failed, int pending, String syncNote) {
+        String body = c.getString(R.string.notif_run_prefix) + summary
+                + (syncNote != null && syncNote.length() > 0 ? c.getString(R.string.notif_run_sep) + syncNote : "");
+        if (claimed > 0 || existed > 0 || pending > 0) {
+            resultDetailed(c, c.getString(R.string.notif_run_title, summary), body);
+        } else if (failed > 0) {
+            resultDetailed(c, c.getString(R.string.notif_run_unfinished), body + c.getString(R.string.notif_run_unfinished_hint));
+        }
+    }
+
+    /** 已知 id 列表只保留最近 300 条，避免长期使用后无上限增长。 */
+    private static final int KNOWN_MAX = 300;
+
+    private static String trimKnownCsv(String csv) {
+        if (csv == null || csv.length() == 0) return "";
+        java.util.ArrayList<String> ids = new java.util.ArrayList<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (String part : csv.split(",")) {
+            String s = part.trim();
+            if (s.length() > 0 && seen.add(s)) ids.add(s);
+        }
+        StringBuilder sb = new StringBuilder();
+        int from = Math.max(0, ids.size() - KNOWN_MAX);
+        for (int i = from; i < ids.size(); i++) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(ids.get(i));
+        }
+        return sb.toString();
+    }
+
+    /** 发现需要发人工操作通知（验证码 / 登录失效等）。 */
     public static void actionNeeded(Context c, String text) {
         try {
             ensureChannels(c);
             Notification.Builder b = nb(c, CH_RESULT)
-                    .setContentTitle("Epic 自动领取需要你操作")
+                    .setContentTitle(c.getString(R.string.notif_action_title))
                     .setContentText(text)
                     .setStyle(new Notification.BigTextStyle().bigText(text))
                     .setAutoCancel(true)
                     .setContentIntent(openClaim(c));
             NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(ID_ACTION, b.build());
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("Notifier", e); }
     }
 
     public static void cancelAction(Context c) {
         try {
             NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.cancel(ID_ACTION);
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("Notifier", e); }
     }
 
     private static boolean isKnown(CharSequence knownCsv, String id) {
@@ -148,8 +180,8 @@ public final class Notifier {
                 all.append(',').append(g.id);
                 changed = true;
             }
-            if (changed) Prefs.setKnownIds(c, all.toString());
-        } catch (Exception ignored) {}
+            if (changed) Prefs.setKnownIds(c, trimKnownCsv(all.toString()));
+        } catch (Exception e) { Util.warn("Notifier", e); }
     }
 
     /** 发现有新一期免费游戏可领时提醒一次（同一款游戏只提醒一次；已领取过的不再提醒）。 */
@@ -170,14 +202,14 @@ public final class Notifier {
                 fresh++;
                 if (fresh <= 4) {
                     if (names.length() > 0) names.append("、");
-                    names.append(g.title == null || g.title.length() == 0 ? "免费游戏" : g.title);
+                    names.append(g.title == null || g.title.length() == 0 ? c.getString(R.string.notif_default_game) : g.title);
                 }
             }
             if (all.length() == known.length()) return;
-            Prefs.setKnownIds(c, all.toString());
+            Prefs.setKnownIds(c, trimKnownCsv(all.toString()));
             if (fresh == 0) return;
             if (fresh > 4) names.append(" 等 ").append(fresh).append(" 个");
-            result(c, "Epic 喜加一 · 有新免费游戏", names + " 现在可以领取，点开 App 一键领取", false);
-        } catch (Exception ignored) {}
+            result(c, c.getString(R.string.notif_new_games_title), c.getString(R.string.notif_new_games_body, names.toString()), false);
+        } catch (Exception e) { Util.warn("Notifier", e); }
     }
 }

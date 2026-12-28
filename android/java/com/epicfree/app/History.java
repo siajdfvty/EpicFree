@@ -5,9 +5,6 @@ import android.content.Context;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -64,13 +61,9 @@ public final class History {
         if (sBundled != null) return;
         List<Item> out = new ArrayList<>();
         try {
-            InputStream in = c.getApplicationContext().getAssets().open("free_history.json");
-            ByteArrayOutputStream bo = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
-            in.close();
-            JSONObject root = new JSONObject(new String(bo.toByteArray(), StandardCharsets.UTF_8));
+            String raw = Util.readAsset(c, "free_history.json");
+            if (raw.isEmpty()) { sBundled = out; return; }
+            JSONObject root = new JSONObject(raw);
             sUpdated = root.optString("updated", "");
             JSONArray arr = root.optJSONArray("items");
             if (arr != null) {
@@ -86,7 +79,7 @@ public final class History {
                     if (it.title.length() > 0 && it.startMs > 0 && it.endMs > it.startMs) out.add(it);
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("History", e); }
         sBundled = out;
     }
 
@@ -121,7 +114,7 @@ public final class History {
                 if (it.kind != gk) continue;
                 if (Math.abs(it.startMs - g.startMs) > 4 * DAY) continue;
                 String ni = norm(it.title);
-                if (ni.equals(nt) || ni.contains(nt) || nt.contains(ni)) { same = it; break; }
+                if (sameTitleLoose(ni, nt)) { same = it; break; }
             }
             if (same != null) {
                 same.startMs = g.startMs;
@@ -185,6 +178,21 @@ public final class History {
 
     // ---------------- 标题归一化 & 匹配 ----------------
 
+    /**
+     * 合并实时列表与内置历史时的同名判断：完全相等、去掉版本后缀后相等，
+     * 或短标题长度至少 10 个字符且按完整词被长标题包含（避免 "Control" 误吞 "Control 2" 这类短标题）。
+     */
+    static boolean sameTitleLoose(String a, String b) {
+        if (a == null || b == null) return false;
+        if (a.equals(b)) return true;
+        String ab = baseTitle(a), bb = baseTitle(b);
+        if (ab.length() > 0 && ab.equals(bb)) return true;
+        String shorter = a.length() <= b.length() ? a : b;
+        String longer = a.length() <= b.length() ? b : a;
+        if (shorter.length() < 10) return false;
+        return (" " + longer + " ").contains(" " + shorter + " ");
+    }
+
     /** 去掉当前周期手游标题末尾的平台标记（避免「Calico（Android）」对不上订单里的「Calico」）。 */
     private static String stripPlatformSuffix(String s) {
         if (s == null) return "";
@@ -206,7 +214,9 @@ public final class History {
         String x;
         try { x = Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", ""); }
         catch (Exception e) { x = s; }
-        x = x.toLowerCase(Locale.ROOT).replace("&", " and ");
+        x = x.toLowerCase(Locale.ROOT).replace("&", " and ")
+                // 撇号直接去掉而不是变空格，让 Collector's Edition 归一化成 collectors edition，能对上基础版后缀表
+                .replace("'", "").replace("\u2019", "").replace("\u2018", "").replace("`", "").replace("\u02BC", "");
         x = x.replaceAll("[^\\p{L}\\p{N}]+", " ");
         return x.trim().replaceAll("\\s+", " ");
     }

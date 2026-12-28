@@ -21,7 +21,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="历史限免"
+            android:text="@string/activity_history_text_1"
             android:textColor="@color/text"
             android:textSize="22sp"
             android:textStyle="bold" />
@@ -31,7 +31,7 @@
             style="@style/BtnSmall"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="同步我的 Epic 库" />
+            android:text="@string/activity_history_text_2" />
 
         <TextView
             android:id="@+id/btnHistBack"
@@ -39,7 +39,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:text="返回" />
+            android:text="@string/activity_history_text_3" />
     </LinearLayout>
 
     <!-- 统计卡片 -->
@@ -102,7 +102,7 @@
             android:paddingTop="7dp"
             android:paddingRight="14dp"
             android:paddingBottom="7dp"
-            android:text="全部"
+            android:text="@string/activity_history_text_4"
             android:textColor="@color/sub"
             android:textSize="12sp" />
 
@@ -118,7 +118,7 @@
             android:paddingTop="7dp"
             android:paddingRight="14dp"
             android:paddingBottom="7dp"
-            android:text="没接住"
+            android:text="@string/activity_history_text_5"
             android:textColor="@color/sub"
             android:textSize="12sp" />
 
@@ -134,7 +134,7 @@
             android:paddingTop="7dp"
             android:paddingRight="14dp"
             android:paddingBottom="7dp"
-            android:text="已入库"
+            android:text="@string/activity_history_text_6"
             android:textColor="@color/sub"
             android:textSize="12sp" />
     </LinearLayout>

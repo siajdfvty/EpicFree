@@ -1,6 +1,6 @@
 # Epic 喜加一（EpicFree）
 
-Android 小工具：自动领取 Epic Games Store 每周的免费内容（「喜加一」）——包括**电脑游戏**、**安卓手游**、**限时喜加一（其他限免礼包 / DLC）**和**发行商限免（-100%）**。纯 Java + 原生 WebView 实现，**不依赖 Gradle、不依赖任何第三方库、没有自建服务器**，安装包只有 160 多 KB。
+Android 小工具：自动领取 Epic Games Store 每周的免费内容（「喜加一」）——包括**电脑游戏**、**安卓手游**、**限时喜加一（其他限免礼包 / DLC）**和**发行商限免（-100%）**。纯 Java + 原生 WebView 实现，**不依赖 Gradle、不依赖任何第三方库、没有自建服务器**，安装包只有 170 多 KB。
 
 ## 应用截图
 
@@ -32,9 +32,9 @@ Android 小工具：自动领取 Epic Games Store 每周的免费内容（「喜
 
 ## 下载
 
-- 安装包在 **[Releases](../../releases/latest)** 页面：下载 `EpicFree-v1.6.apk` 安装即可（Android 8.0+）。
-- 当前版本：**v1.6**（versionCode 22），约 166 KB（169,905 字节）。
-- APK SHA-256：`6F26987AEFE052504E4E6CA4D8F58F92DCB1B1157F905FFE02ACA020282AAFCE`
+- 安装包在 **[Releases](../../releases/latest)** 页面：下载 `EpicFree-v1.6.1.apk` 安装即可（Android 8.0+）。
+- 当前版本：**v1.6.1**（versionCode 23），约 178 KB（182,193 字节）。
+- APK SHA-256：`0B2634406EDE664F128D14BC75B9CC2039DF4822351E4E4B712069C23571ED7F`
 - APK 签名证书 SHA-256：`766b2f297f6adca9e2af5712f0ea1833f76bedf9956c3bd0f25a067cb7684885`
 - **共存包（可同时安装多份）**：见 [Epic喜加一 v1.6 共存包](../../releases/tag/v1.6-coexist)，含 `EpicFree-v1.6-coexist1~5.apk` 共 5 个包，桌面名称「Epic喜加一 共存1~5」，包名 `com.epicfree.app.coexist1~5`，功能与 v1.6 相同，可与正式版及其他共存包同时安装在同一台手机上，各自保存登录与记录。
 
@@ -69,6 +69,15 @@ pwsh -NoProfile -File .\android\build.ps1 -Sdk "C:\path\to\android-sdk" -Jdk "C:
 - 仓库**不包含**作者的签名证书：`android\build.ps1` 首次运行会在临时目录自动生成一张新证书并保存到 `android\keystore\epicfree.jks`（已在 `.gitignore` 中忽略）。用自己证书打出的 APK 与 Releases 里的包签名不同，不能覆盖安装，请先卸载旧版再装。
 - 想用自己的证书覆盖升级：准备好自己的 keystore，按 `build.ps1` 顶部的 `$ksPass` / `$ksAlias` 约定放进 `android\keystore\epicfree.jks` 即可。
 
+### 运行逻辑测试
+
+```powershell
+# 在仓库根目录执行；纯 Java 测试，不需要模拟器，共 149 项
+pwsh -NoProfile -File .\android\run-tests.ps1 -Sdk "C:\path\to\android-sdk" -Jdk "C:\path\to\jdk-17"
+```
+
+覆盖标题归一化 / 版本后缀匹配（含 `Collector's Edition` 等版本后缀）、未来档期过滤、多账号存储与迁移（`AccountStore`）、按账号隔离的领取记录（`ClaimPrefs`）等纯逻辑。
+
 ### 更新历史限免数据
 
 历史清单打包在 `android\assets\free_history.json`（紧凑数组 `[标题, 开始毫秒, 结束毫秒, 封面URL, 类型]`，类型 `0` = 电脑游戏，`1` = 安卓手游）。
@@ -83,8 +92,10 @@ pwsh -NoProfile -File .\tools\build_history.ps1
 
 ```
 ├─ android/                 安卓工程（纯 Java，无 Gradle）
+│  ├─ README.md             工程说明（模块职责、Java↔JS 协议、构建与测试）
 │  ├─ AndroidManifest.xml
 │  ├─ build.ps1             一键构建脚本（aapt2/javac/d8/zipalign/apksigner）
+│  ├─ run-tests.ps1         纯 Java 逻辑回归测试入口（不需要模拟器）
 │  ├─ assets/
 │  │  ├─ epic_engine.js     领取状态机脚本（注入 WebView，每 ~0.7s 被调一次 __epicTick）
 │  │  ├─ extras_probe.js    安卓手游 + 其他限免探测脚本（商店页内同源 fetch）
@@ -93,10 +104,17 @@ pwsh -NoProfile -File .\tools\build_history.ps1
 │  │  ├─ ClaimEngine.java   领取引擎：驱动 WebView、0 元核对、手游直达结算、卡住重载
 │  │  ├─ ClaimService.java  后台前台服务（定时任务用，需要人工验证时停下并通知）
 │  │  ├─ ClaimActivity.java 领取页（前台直播进度）/ 后台任务只读查看页
+│  │  ├─ Protocol.java      与 epic_engine.js 的事件协议常量
+│  │  ├─ ClaimScripts.java / ClaimTexts.java / ClaimUi.java  注入脚本、提示文本与领取页行绘制
+│  │  ├─ RunState.java      运行状态集中管理（前台 / 后台领取互斥判断）
 │  │  ├─ ExtrasProbe.java   隐藏 WebView 探测手游 / 限时礼包 / 发行商限免
 │  │  ├─ EpicApi.java       Epic 免费游戏接口与缓存回退
 │  │  ├─ HistoryActivity.java / History.java  历史限免页与匹配逻辑
-│  │  ├─ MainActivity.java  主页、账号切换、分节列表、领取入口
+│  │  ├─ MainActivity.java  主页生命周期、页面跳转、探测与领取入口
+│  │  ├─ HomeGameList.java / HomeStatusView.java  主页列表与状态区渲染
+│  │  ├─ AccountDialogs.java / AccountStore.java  账号切换 / 清除对话框与账号存储
+│  │  ├─ ClaimPrefs.java    按账号隔离的领取记录 / 不领取 / 结果 / 通知去重
+│  │  ├─ Prefs.java         基础设置、缓存与日志
 │  │  ├─ ImageLoader.java   封面加载（LruCache + 磁盘缓存）
 │  │  ├─ Notifier.java      通知渠道与通知构建
 │  │  ├─ Scheduler.java / AlarmReceiver.java / BootReceiver.java / TimeChangeReceiver.java  定时、续跑看门狗、开机与时间变更重排
@@ -105,10 +123,11 @@ pwsh -NoProfile -File .\tools\build_history.ps1
 │  │  ├─ Results.java / ResultActivity.java  领取结果整理与结果详情页
 │  │  ├─ LibrarySync.java   领完同步 Epic 订单库，标记「已入库」
 │  │  ├─ CookieStore.java   多账号 Cookie 快照（切换账号自动尝试登录）
-│  │  ├─ Prefs.java         多账号 / 领取记录按账号隔离 / 跳过名单 / 缓存
 │  │  ├─ Game.java          免费条目的数据模型与合并逻辑
+│  │  ├─ BackCompat.java / Util.java  返回键兼容与公共小工具
 │  │  └─ Web.java / StoreWebActivity.java   WebView 配置与登录/商城页
-│  └─ res/                  布局、颜色（values 浅色 / values-night 深色）、图标（矢量自适应图标）
+│  ├─ tests/                纯 Java 逻辑测试（LogicTests、FakePrefs 与测试用 org.json）
+│  └─ res/                  布局、文案（strings.xml）、颜色（values 浅色 / values-night 深色）、图标（矢量自适应图标）
 ├─ tools/                   历史数据生成脚本与封面缓存
 ├─ docs/                    使用说明、图标预览与截图
 ├─ LICENSE                  MIT
@@ -130,6 +149,15 @@ pwsh -NoProfile -File .\tools\build_history.ps1
 
 ## 更新记录
 
+- **v1.6.1**（2026-12-29）：
+  - 代码结构整理：`MainActivity` / `Prefs` 拆分为 `HomeGameList`、`HomeStatusView`、`AccountStore`、`ClaimPrefs`、`AccountDialogs`、`RunState`、`ClaimScripts`、`ClaimTexts`、`ClaimUi`、`Protocol`、`Util`、`BackCompat`；界面、通知与账号对话框文案统一放到 `res/values/strings.xml`。
+  - 前台领取与后台自动领取互斥：主页点「一键领取」前先检查后台服务是否在跑；闹钟 / 续跑触发时也会检查前台领取是否仍在进行（按 Home 后前台引擎未停止的情况），避免两个引擎同时操作同一账号。
+  - 商店页登录态探测不再被瞬时误判清掉：已登录状态下连续 9 秒都报未登录才判定掉登录；自动登录验证加 120 秒总超时兜底回退登录页。
+  - 档期判断修正：只有未来档期的条目（手游 / 礼包 / 发行商限免）开始前不再提前显示或尝试领取；电脑周免的未来免费档期重新标为「即将开始」；接口给出明确结束时间且已过期的条目直接下线，不再用兜底时间续命。
+  - 标题匹配修正：实时列表与内置历史合并时的同名判断收紧（短标题不再误吞长标题）；撇号归一化让 `Collector's Edition` 等版本后缀能正确匹配。
+  - 自动化 WebView 遇到 JS `confirm` / `prompt` 时不再自动点「确定」（取消并写日志），`alert` 仍自动确认避免阻塞页面脚本。
+  - 健壮性：主页探测 WebView 创建加异常保护；服务销毁时统一销毁 `syncWeb` / `probeWeb` / `web`；原先静默吞掉的异常改为写入日志；通知已知条目 ID 只保留最近 300 条。
+  - 新增纯 Java 逻辑回归测试 `android/run-tests.ps1`（149 项）：覆盖标题归一化 / 版本后缀匹配、未来档期过滤、账号存储与迁移、按账号隔离的领取记录等。
 - **v1.6**（2026-12-28）：
   - 免费列表拆分为「电脑游戏（PC）」「安卓手游」「限时喜加一（其他限免礼包 / DLC）」「发行商限免（-100%）」四节；安卓手游 / 礼包探测空结果时回退到上次缓存，加码好礼按截止日当天 23:59:59 计算，过期不再滚到次年；国区受限条目自动标为「地区不可领」并切到「不领取」。
   - 修复探测部分子接口失败时整份「限时喜加一」缓存被覆盖的问题：0 元促销、手游、加码好礼按来源独立沿用缓存，失败类别不再丢失条目。

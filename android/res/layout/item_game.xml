@@ -73,7 +73,7 @@
             android:paddingTop="6dp"
             android:paddingRight="12dp"
             android:paddingBottom="6dp"
-            android:text="领取"
+            android:text="@string/item_game_text_1"
             android:textColor="@color/btn_primary_fg"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -93,7 +93,7 @@
             android:paddingTop="4dp"
             android:paddingRight="8dp"
             android:paddingBottom="4dp"
-            android:text="浏览器"
+            android:text="@string/item_game_text_2"
             android:textColor="@color/accent"
             android:textSize="11sp"
             android:textStyle="bold" />

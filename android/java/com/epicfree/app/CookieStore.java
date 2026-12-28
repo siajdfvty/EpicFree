@@ -44,17 +44,17 @@ public final class CookieStore {
     public static String snapshot(Context c) {
         try {
             CookieManager cm = CookieManager.getInstance();
-            try { cm.flush(); } catch (Exception ignored) {}
+            try { cm.flush(); } catch (Exception e) { Util.warn("CookieStore", e); }
             JSONObject out = new JSONObject();
             for (String url : URLS) {
                 String ck = null;
-                try { ck = cm.getCookie(url); } catch (Exception ignored) {}
+                try { ck = cm.getCookie(url); } catch (Exception e) { Util.warn("CookieStore", e); }
                 if (ck != null && ck.trim().length() > 0) out.put(url, ck);
             }
             try {
                 String idCk = cm.getCookie(ID_URL);
                 if (idCk != null && idCk.trim().length() > 0) out.put(ID_URL, idCk);
-            } catch (Exception ignored) {}
+            } catch (Exception e) { Util.warn("CookieStore", e); }
             if (out.length() == 0) return "";
             return out.toString();
         } catch (Throwable t) {
@@ -171,7 +171,7 @@ public final class CookieStore {
     private static void writeNext(final Handler main, final List<String[]> items, final int index,
                                   final boolean any, final RestoreDone done) {
         if (index >= items.size()) {
-            try { CookieManager.getInstance().flush(); } catch (Exception ignored) {}
+            try { CookieManager.getInstance().flush(); } catch (Exception e) { Util.warn("CookieStore", e); }
             if (done != null) done.onDone(any);
             return;
         }

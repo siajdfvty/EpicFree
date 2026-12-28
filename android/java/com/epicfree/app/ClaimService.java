@@ -20,54 +20,24 @@ import java.util.List;
  * 3. 需要人工验证时发通知，点通知进入 ClaimActivity 让用户操作
  */
 public class ClaimService extends Service implements ClaimEngine.Listener {
-    private static volatile boolean RUNNING = false;
-    private static volatile ClaimService INSTANCE;
-    private static volatile String LIVE_PROGRESS = "";
-    private static volatile List<Game> LIVE_GAMES = new ArrayList<>();
-    private static final Object LIVE_LOCK = new Object();
-    private static final ArrayList<String> LIVE_LOGS = new ArrayList<>();
-    private static final int LIVE_LOG_MAX = 40;
-
-    public static boolean isRunning() { return RUNNING; }
+    public static boolean isRunning() { return RunState.isRunning(); }
 
     /** 供「运行中」观察页面读取的实时状态（不启动第二个领取引擎）。 */
-    public static String liveProgress() {
-        String s = LIVE_PROGRESS;
-        return s == null ? "" : s;
-    }
+    public static String liveProgress() { return RunState.progress(); }
 
-    public static List<Game> liveGames() {
-        List<Game> g = LIVE_GAMES;
-        return g == null ? new ArrayList<>() : new ArrayList<>(g);
-    }
+    public static List<Game> liveGames() { return RunState.games(); }
 
-    public static List<String> liveLogs() {
-        synchronized (LIVE_LOCK) { return new ArrayList<>(LIVE_LOGS); }
-    }
-
-    private static void resetLiveState(String progress) {
-        LIVE_PROGRESS = progress == null ? "" : progress;
-        LIVE_GAMES = new ArrayList<>();
-        synchronized (LIVE_LOCK) { LIVE_LOGS.clear(); }
-    }
-
-    private static void appendLiveLog(String line) {
-        if (line == null) return;
-        synchronized (LIVE_LOCK) {
-            LIVE_LOGS.add(line);
-            while (LIVE_LOGS.size() > LIVE_LOG_MAX) LIVE_LOGS.remove(0);
-        }
-    }
+    public static List<String> liveLogs() { return RunState.logs(); }
 
     /** 从观察页面点「停止后台领取」：只停后台服务并取消续跑，不影响调用线程。 */
     public static void stopRunningFromUi() {
-        final ClaimService s = INSTANCE;
+        final ClaimService s = RunState.service();
         if (s == null) return;
         s.H.post(new Runnable() {
             @Override public void run() {
-                if (!s.RUNNING) return;
+                if (!RunState.isRunning()) return;
                 Prefs.log(s, "已手动停止后台自动领取，已取消中断续跑");
-                LIVE_PROGRESS = "已手动停止后台自动领取";
+                RunState.setProgress("已手动停止后台自动领取");
                 s.finishService();
             }
         });
@@ -86,22 +56,29 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
 
     @Override public void onCreate() {
         super.onCreate();
-        INSTANCE = this;
+        RunState.setService(this);
         Notifier.ensureChannels(this);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (RUNNING) {
-            try { startForeground(Notifier.ID_PROGRESS, Notifier.progress(this, "正在自动领取…")); } catch (Exception ignored) {}
+        if (RunState.isRunning()) {
+            try { startForeground(Notifier.ID_PROGRESS, Notifier.progress(this, "正在自动领取…")); } catch (Exception e) { Util.warn("ClaimService", e); }
             return START_NOT_STICKY;
         }
-        RUNNING = true;
-        resetLiveState("正在检查 Epic 免费游戏…");
+        if (RunState.isForegroundClaimRunning()) {
+            // 前台领取页的引擎仍在跑（例如按 Home 后退到后台）：后台任务本次让路，续跑闹钟会稍后再试
+            try { startForeground(Notifier.ID_PROGRESS, Notifier.progress(this, "前台领取进行中，后台任务已让路")); } catch (Exception e) { Util.warn("ClaimService", e); }
+            try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (Exception e) { Util.warn("ClaimService", e); }
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        RunState.setRunning(true);
+        RunState.reset("正在检查 Epic 免费游戏…");
         try {
             startForeground(Notifier.ID_PROGRESS, Notifier.progress(this, "正在检查 Epic 免费游戏…"));
         } catch (Exception e) {
             Prefs.log(this, "前台服务启动失败：" + e.getClass().getSimpleName());
-            RUNNING = false;
+            RunState.setRunning(false);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -112,7 +89,7 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
                 wake.setReferenceCounted(false);
                 wake.acquire(60 * 60 * 1000L);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("ClaimService", e); }
         new Thread(new Runnable() {
             @Override public void run() { loadGames(); }
         }, "epicfree-load").start();
@@ -143,7 +120,7 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
 
     /** 后台同样要拿到「安卓手游 + 其他限免」：用一个不在界面上的 WebView 去商店页同源探测。 */
     private void startProbe(final boolean checkOnly, final List<Game> pc, final String pcErr) {
-        if (!RUNNING) return;
+        if (!RunState.isRunning()) return;
         try {
             probeWeb = new WebView(getApplicationContext());
             probeWeb.setLayoutParams(new ViewGroup.LayoutParams(1080, 1920));
@@ -157,18 +134,17 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
     }
 
     private void processGames(final boolean checkOnly, final List<Game> pc, final List<Game> extras, final String pcErr) {
-        if (!RUNNING) return;
-        try { if (probe != null) probe.cancel(); } catch (Exception ignored) {}
+        if (!RunState.isRunning()) return;
+        try { if (probe != null) probe.cancel(); } catch (Exception e) { Util.warn("ClaimService", e); }
         probe = null;
-        try { if (probeWeb != null) { probeWeb.destroy(); probeWeb = null; } } catch (Exception ignored) {}
+        try { if (probeWeb != null) { probeWeb.destroy(); probeWeb = null; } } catch (Exception e) { Util.warn("ClaimService", e); }
         try {
-            List<Game> all = Game.merge(pc, extras, Game.listFromJson(Prefs.getGamesJson(this)));
+            List<Game> all = Prefs.mergeAndSaveGames(this, pc, extras);
             if (all.isEmpty()) {
                 Prefs.log(this, "定时检查：获取免费列表失败（" + (pcErr == null ? "没有数据" : pcErr) + "）");
                 finishService(!checkOnly);
                 return;
             }
-            Prefs.setGamesJson(this, Game.listToJson(all));
             if (checkOnly) {
                 Notifier.announceNewGames(this, all);
                 List<Game> left = Game.filterTodo(this, all);
@@ -204,13 +180,13 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
     }
 
     private void startEngine(List<Game> todo) {
-        if (!RUNNING || engineStarted) return;
+        if (!RunState.isRunning() || engineStarted) return;
         engineStarted = true;
         // 观察页面按队列里的 Game 对象实时看状态；ClaimEngine 内部也是同一批对象
-        LIVE_GAMES = new ArrayList<>(todo);
+        RunState.setGames(todo);
         try {
             web = new WebView(getApplicationContext());
-            try { web.resumeTimers(); } catch (Exception ignored) {}
+            try { web.resumeTimers(); } catch (Exception e) { Util.warn("ClaimService", e); }
             web.setLayoutParams(new ViewGroup.LayoutParams(1080, 1920));
             engine = new ClaimEngine(this, web, todo, this, 90_000L);
             engine.start();
@@ -224,38 +200,39 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
 
     /** keepResume=true 时保留「自动领取未完成」标记和续跑闹钟（用于临时失败/等待下一次续跑）。 */
     private void finishService(boolean keepResume) {
-        try { if (libSync != null) libSync.cancel(); } catch (Exception ignored) {}
+        try { if (libSync != null) libSync.cancel(); } catch (Exception e) { Util.warn("ClaimService", e); }
         libSync = null;
-        try { if (syncWeb != null) { syncWeb.destroy(); syncWeb = null; } } catch (Exception ignored) {}
-        try { if (engine != null) engine.stop(); } catch (Exception ignored) {}
-        try { if (probe != null) probe.cancel(); } catch (Exception ignored) {}
+        try { if (syncWeb != null) { syncWeb.destroy(); syncWeb = null; } } catch (Exception e) { Util.warn("ClaimService", e); }
+        try { if (engine != null) engine.stop(); } catch (Exception e) { Util.warn("ClaimService", e); }
+        try { if (probe != null) probe.cancel(); } catch (Exception e) { Util.warn("ClaimService", e); }
         probe = null;
-        try { if (probeWeb != null) { probeWeb.destroy(); probeWeb = null; } } catch (Exception ignored) {}
-        try { if (web != null) { web.destroy(); web = null; } } catch (Exception ignored) {}
-        try { stopForeground(true); } catch (Exception ignored) {}
+        try { if (probeWeb != null) { probeWeb.destroy(); probeWeb = null; } } catch (Exception e) { Util.warn("ClaimService", e); }
+        try { if (web != null) { web.destroy(); web = null; } } catch (Exception e) { Util.warn("ClaimService", e); }
+        try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (Exception e) { Util.warn("ClaimService", e); }
         releaseWake();
         if (!keepResume) Scheduler.stopResume(this, null);
-        RUNNING = false;
+        RunState.setRunning(false);
         stopSelf();
     }
 
     private void releaseWake() {
         try {
             if (wake != null && wake.isHeld()) wake.release();
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("ClaimService", e); }
         wake = null;
     }
 
     @Override public void onDestroy() {
-        try { if (libSync != null) libSync.cancel(); } catch (Exception ignored) {}
+        try { if (libSync != null) libSync.cancel(); } catch (Exception e) { Util.warn("ClaimService", e); }
         libSync = null;
-        try { if (syncWeb != null) { syncWeb.destroy(); syncWeb = null; } } catch (Exception ignored) {}
-        try { if (engine != null) engine.stop(); } catch (Exception ignored) {}
-        try { if (probe != null) probe.cancel(); } catch (Exception ignored) {}
-        try { if (probeWeb != null) { probeWeb.destroy(); probeWeb = null; } } catch (Exception ignored) {}
+        try { if (syncWeb != null) { syncWeb.destroy(); syncWeb = null; } } catch (Exception e) { Util.warn("ClaimService", e); }
+        try { if (engine != null) engine.stop(); } catch (Exception e) { Util.warn("ClaimService", e); }
+        try { if (probe != null) probe.cancel(); } catch (Exception e) { Util.warn("ClaimService", e); }
+        try { if (probeWeb != null) { probeWeb.destroy(); probeWeb = null; } } catch (Exception e) { Util.warn("ClaimService", e); }
+        try { if (web != null) { web.destroy(); web = null; } } catch (Exception e) { Util.warn("ClaimService", e); }
         releaseWake();
-        RUNNING = false;
-        if (INSTANCE == this) INSTANCE = null;
+        RunState.setRunning(false);
+        if (RunState.service() == this) RunState.setService(null);
         super.onDestroy();
     }
 
@@ -265,11 +242,11 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
 
     @Override public void onLog(String line) {
         Prefs.log(this, line);
-        appendLiveLog(line);
+        RunState.appendLog(line);
     }
 
     @Override public void onProgress(String text) {
-        LIVE_PROGRESS = text == null ? "" : text;
+        RunState.setProgress(text);
         Notifier.updateProgress(this, text);
     }
 
@@ -286,7 +263,7 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
 
     /** 遇到需要用户手动处理的验证或门槛：发通知并暂停后台，让用户进页面手动完成。 */
     private void handOffToUser(String kind) {
-        if (handedOff || !RUNNING) return;
+        if (handedOff || !RunState.isRunning()) return;
         handedOff = true;
         String text;
         if ("captcha".equals(kind)) text = "出现人机验证，后台流程已暂停；点此打开页面手动完成验证";
@@ -294,14 +271,14 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
         else text = "出现安全验证，后台流程已暂停；点此打开页面手动完成验证";
         Notifier.actionNeeded(this, text);
         Prefs.log(this, "需要你手动操作：" + text);
-        LIVE_PROGRESS = "需要人工验证，后台流程已暂停";
+        RunState.setProgress("需要人工验证，后台流程已暂停");
         Scheduler.stopResume(this, null);
         // 停掉后台的隐形页面，避免和用户打开的可见页面同时操作
-        try { if (engine != null) engine.stop(); } catch (Exception ignored) {}
+        try { if (engine != null) engine.stop(); } catch (Exception e) { Util.warn("ClaimService", e); }
         H.postDelayed(new Runnable() { @Override public void run() { finishService(); } }, 800);
     }
 
-    @Override public void onFinished(final String summary, final int claimed, final int existed, final int failed) {
+    @Override public void onFinished(final String summary, final int claimed, final int existed, final int failed, final int pending) {
         Notifier.cancelAction(this);
         Scheduler.stopResume(this, null);
         Prefs.log(this, "定时检查结束：" + summary);
@@ -309,8 +286,8 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
         final List<Game> queue = engine != null ? new ArrayList<>(engine.getQueue()) : new ArrayList<>();
         // 先存一份结果详情，避免同步 Epic 库期间服务被结束或用户提前离开导致没有记录
         Results.save(this, summary, null, queue);
-        boolean hasResult = claimed > 0 || existed > 0 || failed > 0;
-        if (hasResult) sendFinishedNotification(summary, claimed, existed, failed, null);
+        boolean hasResult = claimed > 0 || existed > 0 || failed > 0 || pending > 0;
+        if (hasResult) Notifier.resultForRun(this, summary, claimed, existed, failed, pending, null);
         if (hasResult && Prefs.getLogin(this) == 1) {
             try {
                 Notifier.updateProgress(this, "领取结束，正在同步 Epic 库…");
@@ -323,7 +300,7 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
                             : ("Epic 库同步失败：" + err);
                     Prefs.log(this, "定时领取同步：" + extra);
                     Results.save(ClaimService.this, summary, extra, queue);
-                    sendFinishedNotification(summary, claimed, existed, failed, extra);
+                    Notifier.resultForRun(this, summary, claimed, existed, failed, pending, extra);
                     H.postDelayed(new Runnable() { @Override public void run() { finishService(); } }, 1500);
                 });
                 return;
@@ -332,16 +309,7 @@ public class ClaimService extends Service implements ClaimEngine.Listener {
             }
         }
         Results.save(this, summary, null, queue);
-        if (!hasResult) sendFinishedNotification(summary, claimed, existed, failed, null);
+        if (!hasResult) Notifier.resultForRun(this, summary, claimed, existed, failed, pending, null);
         H.postDelayed(new Runnable() { @Override public void run() { finishService(); } }, 1500);
-    }
-
-    private void sendFinishedNotification(String summary, int claimed, int existed, int failed, String syncNote) {
-        String body = "本次：" + summary + (syncNote != null && syncNote.length() > 0 ? "；" + syncNote : "");
-        if (claimed > 0 || existed > 0) {
-            Notifier.resultDetailed(this, "Epic 喜加一：" + summary, body);
-        } else if (failed > 0) {
-            Notifier.resultDetailed(this, "Epic 自动领取未完成", body + "，点击查看领取结果和未领取原因");
-        }
     }
 }

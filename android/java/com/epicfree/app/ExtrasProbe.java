@@ -90,13 +90,8 @@ public final class ExtrasProbe {
     private static synchronized String probeJs(Context c) {
         if (sProbeJs != null) return sProbeJs;
         try {
-            InputStream in = c.getApplicationContext().getAssets().open("extras_probe.js");
-            ByteArrayOutputStream bo = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
-            in.close();
-            String tpl = new String(bo.toByteArray(), StandardCharsets.UTF_8);
+            String tpl = Util.readAsset(c, "extras_probe.js");
+            if (tpl.isEmpty()) return "";
             sProbeJs = tpl.replace("__SALES_BODY__", EpicApi.salesBodyLiteral());
             return sProbeJs;
         } catch (Exception e) {
@@ -122,7 +117,7 @@ public final class ExtrasProbe {
         step = 1;
         try {
             Web.setupHidden(web, ctx);
-            try { web.resumeTimers(); } catch (Exception ignored) {}
+            try { web.resumeTimers(); } catch (Exception e) { Util.warn("ExtrasProbe", e); }
             web.setWebViewClient(new WebViewClient() {
                 @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                     return request.getUrl() == null || !Web.allowUrl(request.getUrl().toString());
@@ -147,7 +142,7 @@ public final class ExtrasProbe {
         stepStart = System.currentTimeMillis();
         challengeSince = 0;
         reusedShell = false;
-        try { web.loadUrl(STORE_SHELL_URL); } catch (Exception ignored) {}
+        try { web.loadUrl(STORE_SHELL_URL); } catch (Exception e) { Util.warn("ExtrasProbe", e); }
         H.removeCallbacks(pollTick);
         H.postDelayed(pollTick, 1400);
     }
@@ -175,7 +170,7 @@ public final class ExtrasProbe {
         int h = url.indexOf('#');
         if (h >= 0) url = url.substring(0, h);
         while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
-        return url.equals(Web.STORE_FREE_URL) || url.equals(Web.STORE_FREE_URL_EN)
+        return url.equals(Web.STORE_FREE_URL)
                 || (url.startsWith("https://store.epicgames.com/") && url.endsWith("/free-games"));
     }
 
@@ -205,7 +200,7 @@ public final class ExtrasProbe {
     };
 
     private void handleHotShell(String raw) {
-        String json = decodeJsString(raw);
+        String json = Util.decodeJsString(raw);
         boolean ok = false;
         if (json != null && !json.isEmpty()) {
             try {
@@ -214,7 +209,7 @@ public final class ExtrasProbe {
                     String url = o.optString("url", "");
                     ok = isStoreFreeUrl(url) && isStoreFreeUrl(web.getUrl());
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) { Util.warn("ExtrasProbe", e); }
         }
         if (ok) {
             reusedShell = true;
@@ -226,7 +221,7 @@ public final class ExtrasProbe {
     }
 
     private void handleShell(String raw) {
-        String json = decodeJsString(raw);
+        String json = Util.decodeJsString(raw);
         if (json == null || json.isEmpty()) {
             if (System.currentTimeMillis() - stepStart > SHELL_TIMEOUT_MS) finishShellTimeout();
             return;
@@ -242,7 +237,7 @@ public final class ExtrasProbe {
                     reloaded = true;
                     challengeSince = now;
                     reusedShell = false;
-                    try { web.loadUrl(STORE_SHELL_URL); } catch (Exception ignored) {}
+                    try { web.loadUrl(STORE_SHELL_URL); } catch (Exception e) { Util.warn("ExtrasProbe", e); }
                 }
                 return;
             }
@@ -251,7 +246,7 @@ public final class ExtrasProbe {
                 startScript();
                 return;
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("ExtrasProbe", e); }
         if (System.currentTimeMillis() - stepStart > SHELL_TIMEOUT_MS) finishShellTimeout();
     }
 
@@ -261,7 +256,7 @@ public final class ExtrasProbe {
     }
 
     private void handleBridge(String raw) {
-        String json = decodeJsString(raw);
+        String json = Util.decodeJsString(raw);
         if (json == null || json.isEmpty()) {
             if (System.currentTimeMillis() - stepStart > SCRIPT_TIMEOUT_MS) {
                 finish(null, "接口脚本超时（" + (SCRIPT_TIMEOUT_MS / 1000) + " 秒）");
@@ -277,7 +272,7 @@ public final class ExtrasProbe {
                 loadShell();
                 return;
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("ExtrasProbe", e); }
         finish(EpicApi.parseBridge(json), null);
     }
 
@@ -362,7 +357,7 @@ public final class ExtrasProbe {
                 Prefs.log(ctx, "接口部分异常，已补回 " + restored
                         + " 条手游/礼包/发行商缓存 · 用时 " + costSec + " 秒");
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable e) { Util.warn("ExtrasProbe", e); }
         cb.onResult(out);
     }
 
@@ -372,12 +367,5 @@ public final class ExtrasProbe {
             if (e != null && e.startsWith(prefix)) return true;
         }
         return false;
-    }
-
-    /** evaluateJavascript 返回的是「JSON 字符串字面量」，解回普通字符串。 */
-    private static String decodeJsString(String value) {
-        if (value == null || value.equals("null") || value.length() == 0) return null;
-        try { return new JSONArray("[" + value + "]").getString(0); }
-        catch (Exception e) { return null; }
     }
 }

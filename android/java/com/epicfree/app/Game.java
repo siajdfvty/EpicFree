@@ -50,7 +50,7 @@ public class Game {
     public static String titleKey(String title) {
         if (title == null) return "";
         String s = title;
-        try { s = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKC); } catch (Exception ignored) {}
+        try { s = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKC); } catch (Exception e) { Util.warn("Game", e); }
         s = s.toLowerCase(Locale.ROOT);
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < s.length(); i++) {
@@ -109,6 +109,7 @@ public class Game {
             // Epic 加码好礼有活动截止时间（EpicAutoClaim 的 extrasEnd）；有截止时间就按截止时间判断
             // 不再要求 n >= startMs：部分来源的 startMs 只是抓取时刻，系统时钟往回调后不能因此把仍在有效期内的条目藏掉
             // endMs 可能早于 startMs（页面给出的截止日期已经过去），同样按截止时间判断，到点即下线
+            if (notStartedYet(n)) return false;
             if (endMs > 0) return n < endMs;
             // 其他限免没有公开结束时间；实时确认过的条目最多保留 14 天，避免探测失败时旧缓存永久留在主页
             return seenMs <= 0 || n - seenMs <= 14L * 24 * 3600 * 1000;
@@ -117,8 +118,15 @@ public class Game {
             // 官方周免的 startMs/endMs 是活动真实起止时间，仍要求已经开始
             return !upcoming && startMs > 0 && endMs > startMs && n >= startMs && n < endMs;
         }
-        // deal（发行商限免）/ mobile（手游）：startMs 可能取自抓取时刻，只按结束时间判断是否仍在本期
+        // deal（发行商限免）/ mobile（手游）：startMs 可能取自抓取时刻，只按结束时间判断是否仍在本期；
+        // 但若 startMs 明确晚于抓取时刻（接口给出的未来档期），开始前不能算当前可领。
+        if (notStartedYet(n)) return false;
         return !upcoming && endMs > 0 && n < endMs;
+    }
+
+    /** startMs 明确晚于抓取时刻 seenMs 且尚未到点：说明这是未来的预约档期，而不是抓取时刻的兜底值。 */
+    private boolean notStartedYet(long now) {
+        return startMs > 0 && now < startMs && startMs > seenMs;
     }
 
     public JSONObject toJson() {
@@ -139,7 +147,7 @@ public class Game {
             o.put("regionBlocked", regionBlocked);
             o.put("directUrl", directUrl == null ? "" : directUrl);
             o.put("seenMs", seenMs);
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("Game", e); }
         return o;
     }
 
@@ -219,7 +227,7 @@ public class Game {
                 JSONObject o = a.optJSONObject(i);
                 if (o != null) out.add(fromJson(o));
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("Game", e); }
         return out;
     }
 }

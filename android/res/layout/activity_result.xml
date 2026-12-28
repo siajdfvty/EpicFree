@@ -20,7 +20,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="上一次领取结果"
+            android:text="@string/activity_result_text_1"
             android:textColor="@color/text"
             android:textSize="22sp"
             android:textStyle="bold" />
@@ -30,7 +30,7 @@
             style="@style/BtnSmall"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="返回" />
+            android:text="@string/activity_result_text_2" />
     </LinearLayout>
 
     <TextView

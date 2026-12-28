@@ -19,7 +19,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             return;
         }
         Scheduler.scheduleNext(app);
-        if (ClaimService.isRunning() || ClaimActivity.isActive()) return;
+        if (ClaimService.isRunning() || RunState.isForegroundClaimRunning() || ClaimActivity.isActive()) return;
         // 开着「自动领取」就去后台自动领；没开也跑一趟，只检查列表并在有新免费游戏时发通知提醒
         if (Prefs.isAuto(app)) {
             Prefs.beginAutoRun(app, Prefs.getCurrentAccountId(app), 0);
@@ -33,7 +33,7 @@ public class AlarmReceiver extends BroadcastReceiver {
     }
 
     private void handleRetry(Context app) {
-        if (ClaimService.isRunning() || ClaimActivity.isActive()) {
+        if (ClaimService.isRunning() || RunState.isForegroundClaimRunning() || ClaimActivity.isActive()) {
             Scheduler.scheduleRetry(app, Scheduler.RETRY_DELAY_MS);
             return;
         }

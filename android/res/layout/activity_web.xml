@@ -27,7 +27,7 @@
                 android:id="@+id/tvWebTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Epic 登录 / 商店"
+                android:text="@string/activity_web_text_1"
                 android:textColor="@color/text"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -37,7 +37,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="加载中…"
+                android:text="@string/activity_web_text_2"
                 android:textColor="@color/orange"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -47,7 +47,7 @@
             style="@style/BtnSmall"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="刷新" />
+            android:text="@string/activity_web_text_3" />
 
         <TextView
             android:id="@+id/btnWebHome"
@@ -55,7 +55,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:text="免费页" />
+            android:text="@string/activity_web_text_4" />
 
         <TextView
             android:id="@+id/btnWebClose"
@@ -63,7 +63,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:text="关闭" />
+            android:text="@string/activity_web_text_5" />
     </LinearLayout>
 
     <WebView

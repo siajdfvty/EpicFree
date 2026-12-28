@@ -33,8 +33,7 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
     public static final String EXTRA_OBSERVE = "observe";
 
     // 只在页面处于前台（onResume ~ onPause）时为 true：按 Home 退到后台的领取页不能挡住中断续跑看门狗
-    private static volatile boolean ACTIVE = false;
-    public static boolean isActive() { return ACTIVE; }
+    public static boolean isActive() { return RunState.isClaimPageActive(); }
 
     private TextView tvProgress, tvLog, tvBanner, tvTitle;
     private LinearLayout listGames;
@@ -60,6 +59,7 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_claim);
+        BackCompat.register(this, this::handleBack);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         Notifier.ensureChannels(this);
 
@@ -97,6 +97,11 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
         super.onNewIntent(intent);
         setIntent(intent);
         if (!observeMode && intent != null && intent.getBooleanExtra(EXTRA_OBSERVE, false)) {
+            // 前台领取引擎还在跑时不要静默停掉它（否则本次汇总和续跑状态都来不及收尾）
+            if (RunState.isForegroundClaimRunning() || (engine != null && engine.isRunning())) {
+                toast("前台领取仍在进行中，不能切到后台观察页面");
+                return;
+            }
             observeMode = true;
             setupObserveMode();
             H.post(observeTick);
@@ -107,7 +112,7 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
 
     /** 点击运行中进度通知进入的观察模式：只看后台 ClaimService 的实时进度，不启动第二个领取引擎。 */
     private void setupObserveMode() {
-        if (engine != null) { try { engine.stop(); } catch (Exception ignored) {} engine = null; }
+        if (engine != null) { stopForegroundEngine(); engine = null; }
         tvTitle.setText("自动领取（后台运行中）");
         tvProgress.setText("正在读取后台任务…");
         tvBanner.setVisibility(View.VISIBLE);
@@ -128,7 +133,7 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
             llp.height = 0;
             llp.weight = 1f;
             svLog.setLayoutParams(llp);
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("ClaimActivity", e); }
         renderObserveState();
     }
 
@@ -178,7 +183,7 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
             for (Game g : games) {
                 if (g == null || g.id == null) continue;
                 TextView chip = chips.get(g.id);
-                if (chip != null) paintChip(chip, g.status, g.statusText);
+                if (chip != null) ClaimUi.paintChip(chip, g.status, g.statusText);
             }
         }
         List<String> logs = ClaimService.liveLogs();
@@ -201,10 +206,10 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
             try {
                 List<Game> pc = EpicApi.fetchFreeGames(20000);
                 // 沿用缓存里的「安卓手游 / 其他限免」，避免从通知进来只剩电脑游戏
-                List<Game> all = Game.merge(pc, null, Game.listFromJson(Prefs.getGamesJson(this)));
-                Prefs.setGamesJson(this, Game.listToJson(all));
+                List<Game> all = Prefs.mergeAndSaveGames(this, pc, null);
                 final List<Game> todo = Game.filterTodo(this, all);
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     if (todo.isEmpty()) {
                         tvProgress.setText("本期没有需要领取的免费内容（可能已领取过或已设为不领取）");
                         btnStop.setText("完成");
@@ -217,6 +222,7 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     tvProgress.setText("获取免费内容列表失败：" + e.getMessage());
                     btnStop.setText("完成");
                     btnTakeover.setEnabled(false);
@@ -227,80 +233,25 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
     }
 
     private void startEngine() {
-        if (starting) return;
+        if (starting || isFinishing() || isDestroyed()) return;
         starting = true;
         renderRows();
         tvProgress.setText("准备开始…");
         engine = new ClaimEngine(this, web, games, this, 10 * 60_000L);
         engine.setHoldOnError(true);
+        RunState.setForegroundClaimRunning(true);
         engine.start();
     }
 
-    private static String kindTitle(String kind) {
-        if ("mobile".equals(kind)) return "安卓手游";
-        if ("extra".equals(kind)) return "限时喜加一（其他限免礼包 / DLC）";
-        if ("deal".equals(kind)) return "发行商限免（-100%）";
-        return "电脑游戏（PC）";
+    /** 停掉前台领取引擎，并释放「前台领取占用」标志（按 Home 不清，只有真正停止/完成/销毁才清）。 */
+    private void stopForegroundEngine() {
+        if (engine != null) { try { engine.stop(); } catch (Exception e) { Util.warn("ClaimActivity", e); } }
+        RunState.setForegroundClaimRunning(false);
     }
 
     private void renderRows() {
-        listGames.removeAllViews();
-        chips.clear();
         lastScrolledId = "";
-        LayoutInflater inf = LayoutInflater.from(this);
-        String lastKind = "";
-        for (Game g : games) {
-            String k = g.kind == null ? "pc" : g.kind;
-            if (!k.equals(lastKind)) {
-                lastKind = k;
-                TextView head = new TextView(this);
-                head.setText(kindTitle(k));
-                head.setTextColor(getColor(R.color.text));
-                head.setTextSize(13);
-                head.setTypeface(Typeface.DEFAULT_BOLD);
-                head.setPadding(dp(4), dp(6), 0, dp(4));
-                listGames.addView(head);
-            }
-            View row = inf.inflate(R.layout.item_game, listGames, false);
-            // 领取进度行不需要「外部浏览器」按钮，隐藏并避免误触
-            row.findViewById(R.id.btnGameExternal).setVisibility(View.GONE);
-            ImageLoader.load(this, (ImageView) row.findViewById(R.id.ivGameIcon), g.image);
-            ((TextView) row.findViewById(R.id.tvGameTitle)).setText(g.title);
-            ((TextView) row.findViewById(R.id.tvGameSub)).setText(subtitle(g));
-            TextView chip = row.findViewById(R.id.tvGameChip);
-            chips.put(g.id, chip);
-            paintChip(chip, g.status, g.statusText);
-            listGames.addView(row);
-        }
-    }
-
-    private String subtitle(Game g) {
-        StringBuilder sb = new StringBuilder();
-        if ("mobile".equals(g.kind)) sb.append("安卓手游 · ");
-        else if ("extra".equals(g.kind)) sb.append("限时喜加一 · ");
-        else if ("deal".equals(g.kind)) sb.append("发行商限免 · -100% · ");
-        if (g.endMs > 0) sb.append("截止 ").append(MainActivity.fmtTime(g.endMs, "MM-dd HH:mm"));
-        if (g.originalPrice > 0) sb.append(" · 原价 ").append(MainActivity.fmtPrice(g));
-        if (("extra".equals(g.kind) || "deal".equals(g.kind)) && g.regionBlocked) sb.append(" · 国区账号可能不可领");
-        return sb.toString();
-    }
-
-    static void paintChip(TextView chip, String status, String text) {
-        int bg = R.color.chip_off_bg, fg = R.color.chip_off_fg;
-        String label;
-        if ("claimed".equals(status)) { label = "已领取"; bg = R.color.chip_ok_bg; fg = R.color.chip_ok_fg; }
-        else if ("existed".equals(status)) { label = "已在库中"; bg = R.color.chip_ok_bg; fg = R.color.chip_ok_fg; }
-        else if ("skipped".equals(status)) { label = "已跳过"; }
-        else if ("notrun".equals(status)) { label = "未尝试"; }
-        else if ("running".equals(status)) { label = (text == null || text.length() == 0) ? "进行中" : text; bg = R.color.chip_wait_bg; fg = R.color.chip_wait_fg; }
-        else if (status != null && status.length() > 0) { label = (text == null || text.length() == 0) ? "未完成" : text; bg = R.color.chip_err_bg; fg = R.color.chip_err_fg; }
-        else { label = "等待中"; }
-        chip.setText(label);
-        android.content.Context c = chip.getContext();
-        chip.setTextColor(c.getColor(fg));
-        if (chip.getBackground() instanceof GradientDrawable) {
-            ((GradientDrawable) chip.getBackground().mutate()).setColor(c.getColor(bg));
-        }
+        ClaimUi.renderRows(this, listGames, games, chips);
     }
 
     private void showBanner(String text) {
@@ -350,7 +301,7 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
 
     /** 去商店手动：停掉自动流程，打开未完成条目的商品页（没有就用商店免费页）让用户自己点。 */
     private void onManualClick() {
-        if (engine != null) engine.stop();
+        stopForegroundEngine();
         finished = true;
         holding = false;
         Notifier.cancelAction(this);
@@ -379,7 +330,7 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
             Intent i = new Intent(this, MainActivity.class);
             i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             startActivity(i);
-        } catch (Exception ignored) {}
+        } catch (Exception e) { Util.warn("ClaimActivity", e); }
         finish();
     }
 
@@ -395,7 +346,7 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
             return;
         }
         if (!finished) {
-            if (engine != null) engine.stop();
+            stopForegroundEngine();
             finished = true;
             holding = false;
             Notifier.cancelAction(this);
@@ -411,8 +362,12 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
     }
 
     @Override public void onBackPressed() {
+        handleBack();
+    }
+
+    private void handleBack() {
         if (observeMode) { finish(); return; }
-        if (engine != null) engine.stop();
+        stopForegroundEngine();
         Scheduler.stopResume(this, "已离开领取页面，已取消中断续跑");
         finish();
     }
@@ -422,18 +377,18 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
         syncWeb = null;
         if (old == null) return;
         pendingDestroySyncWeb = old;
-        try { old.stopLoading(); } catch (Exception ignored) {}
+        try { old.stopLoading(); } catch (Exception e) { Util.warn("ClaimActivity", e); }
         H.postDelayed(() -> {
             if (pendingDestroySyncWeb == old) {
                 pendingDestroySyncWeb = null;
-                try { old.destroy(); } catch (Exception ignored) {}
+                try { old.destroy(); } catch (Exception e) { Util.warn("ClaimActivity", e); }
             }
         }, 120);
     }
 
     @Override protected void onResume() {
         super.onResume();
-        ACTIVE = true;
+        RunState.setClaimPageActive(true);
         if (observeMode) {
             H.removeCallbacks(observeTick);
             H.post(observeTick);
@@ -441,23 +396,24 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
     }
 
     @Override protected void onPause() {
-        ACTIVE = false;
+        RunState.setClaimPageActive(false);
         if (observeMode) H.removeCallbacks(observeTick);
         super.onPause();
     }
 
     @Override protected void onDestroy() {
-        ACTIVE = false;
-        if (libSync != null) { try { libSync.cancel(); } catch (Exception ignored) {} libSync = null; }
+        RunState.setClaimPageActive(false);
+        if (libSync != null) { try { libSync.cancel(); } catch (Exception e) { Util.warn("ClaimActivity", e); } libSync = null; }
         H.removeCallbacksAndMessages(null);
-        if (syncWeb != null) { try { syncWeb.stopLoading(); syncWeb.destroy(); } catch (Exception ignored) {} syncWeb = null; }
-        if (pendingDestroySyncWeb != null) { try { pendingDestroySyncWeb.destroy(); } catch (Exception ignored) {} pendingDestroySyncWeb = null; }
-        if (engine != null) engine.stop();
+        if (syncWeb != null) { try { syncWeb.stopLoading(); syncWeb.destroy(); } catch (Exception e) { Util.warn("ClaimActivity", e); } syncWeb = null; }
+        if (pendingDestroySyncWeb != null) { try { pendingDestroySyncWeb.destroy(); } catch (Exception e) { Util.warn("ClaimActivity", e); } pendingDestroySyncWeb = null; }
+        if (engine != null) stopForegroundEngine();
+        else RunState.setForegroundClaimRunning(false);
         super.onDestroy();
     }
 
     private int dp(int v) {
-        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+        return Util.dp(this, v);
     }
 
     // ---------------- ClaimEngine.Listener ----------------
@@ -481,9 +437,9 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
     @Override public void onGameUpdate(final Game g) {
         runOnUiThread(() -> {
             TextView chip = chips.get(g.id);
-            if (chip != null) paintChip(chip, g.status, g.statusText);
+            if (chip != null) ClaimUi.paintChip(chip, g.status, g.statusText);
             // 自动滚到当前处理的那一行附近
-            try { svHeaderScroll(g); } catch (Exception ignored) {}
+            try { svHeaderScroll(g); } catch (Exception e) { Util.warn("ClaimActivity", e); }
         });
     }
 
@@ -508,7 +464,7 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
                 if (v != null && v.hasVibrator()) {
                     v.vibrate(VibrationEffect.createOneShot(140, VibrationEffect.DEFAULT_AMPLITUDE));
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) { Util.warn("ClaimActivity", e); }
         });
     }
 
@@ -530,7 +486,8 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
         });
     }
 
-    @Override public void onFinished(final String summary, final int claimed, final int existed, final int failed) {
+    @Override public void onFinished(final String summary, final int claimed, final int existed, final int failed, final int pending) {
+        RunState.setForegroundClaimRunning(false);
         Prefs.setLastRun(this, summary);
         Scheduler.stopResume(this, null);
         // 关键：领取一结束就先把本次结果存下来（之后同步 Epic 库可能还要几秒，用户提前返回也不能丢记录）
@@ -543,6 +500,9 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
             if (failed > 0) {
                 showBanner("有 " + failed + " 项未完成：可以点「手动处理未完成项」打开浏览器页面自己领，或查看上方日志了解原因。");
                 btnManual.setText("手动处理未完成项");
+            } else if (pending > 0) {
+                showBanner("有 " + pending + " 项已提交但页面没等到确认，下面会同步 Epic 库确认是否已入库。");
+                btnManual.setText("去商店手动");
             } else {
                 tvBanner.setVisibility(View.GONE);
                 btnManual.setText("去商店手动");
@@ -554,8 +514,8 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
             Toast.makeText(this, summary, Toast.LENGTH_LONG).show();
 
             // 领完后先立刻发一条结果通知（点开即可看详情）；同步 Epic 库完成后再用同步结果更新同一条通知
-            boolean hasResult = claimed > 0 || existed > 0 || failed > 0;
-            if (hasResult) sendFinalNotification(summary, claimed, existed, failed, null);
+            boolean hasResult = claimed > 0 || existed > 0 || failed > 0 || pending > 0;
+            if (hasResult) Notifier.resultForRun(this, summary, claimed, existed, failed, pending, null);
             if (hasResult && Prefs.getLogin(this) == 1) {
                 tvProgress.setText("本次结果：" + summary + " · 正在同步 Epic 库…");
                 onLog("正在同步 Epic 库（读取订单记录，确认哪些已入库）…");
@@ -577,7 +537,7 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
                                 g.status = "existed";
                                 g.statusText = "已入库";
                                 TextView chip = chips.get(g.id);
-                                if (chip != null) paintChip(chip, g.status, g.statusText);
+                                if (chip != null) ClaimUi.paintChip(chip, g.status, g.statusText);
                             }
                         }
                     } else {
@@ -586,21 +546,12 @@ public class ClaimActivity extends Activity implements ClaimEngine.Listener {
                     }
                     tvProgress.setText("本次结果：" + summary + " · " + extra);
                     Results.save(this, summary, extra, games);
-                    sendFinalNotification(summary, claimed, existed, failed, extra);
+                    Notifier.resultForRun(this, summary, claimed, existed, failed, pending, extra);
                 });
             } else {
                 tvProgress.setText("本次结果：" + summary);
-                if (!hasResult) sendFinalNotification(summary, claimed, existed, failed, null);
+                if (!hasResult) Notifier.resultForRun(this, summary, claimed, existed, failed, pending, null);
             }
         });
-    }
-
-    private void sendFinalNotification(String summary, int claimed, int existed, int failed, String syncNote) {
-        String body = "本次：" + summary + (syncNote != null && syncNote.length() > 0 ? "；" + syncNote : "");
-        if (claimed > 0 || existed > 0) {
-            Notifier.resultDetailed(this, "Epic 喜加一：" + summary, body);
-        } else if (failed > 0) {
-            Notifier.resultDetailed(this, "Epic 自动领取未完成", body + "，点击查看领取结果和未领取原因");
-        }
     }
 }

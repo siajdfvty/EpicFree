@@ -51,6 +51,7 @@ public class HistoryActivity extends Activity {
     private final TextView[] filters = new TextView[3];
     private WebView syncWeb;
     private WebView pendingDestroySyncWeb;
+    private LibrarySync sync;
     private final Handler H = new Handler(Looper.getMainLooper());
 
     private final List<History.Item> all = new ArrayList<>();
@@ -61,7 +62,6 @@ public class HistoryActivity extends Activity {
     private boolean syncing = false;
     private boolean destroyed = false;
     private boolean firstResume = true;
-    private long syncStartAt = 0;
     private boolean synced = false;
     private boolean liveRefreshing = false;
     private long liveFailedAt = 0;
@@ -72,6 +72,7 @@ public class HistoryActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_history);
+        BackCompat.register(this, this::handleBack);
         TimeZone tz = TimeZone.getTimeZone("Asia/Shanghai");
         monthFmt.setTimeZone(tz);
         dayFmt.setTimeZone(tz);
@@ -97,40 +98,11 @@ public class HistoryActivity extends Activity {
         refreshLiveIfDue(false);
     }
 
-    /** 同步用的隐藏 WebView 只在点「同步我的 Epic 库」时创建，平时不常驻。 */
+    /** 同步用的隐藏 WebView 只在点「同步我的 Epic 库」时创建，平时不常驻；页面配置由 LibrarySync 负责。 */
     private void ensureSyncWeb() {
         if (syncWeb != null) return;
         WebView w = new WebView(this);
         w.setLayoutParams(new android.view.ViewGroup.LayoutParams(1080, 1920));
-        Web.setupHidden(w, this);
-        w.setWebChromeClient(new Web.BaseChrome());
-        w.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return request.getUrl() == null || !Web.allowUrl(request.getUrl().toString());
-            }
-
-            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return Web.blockHiddenResource(request);
-            }
-
-            @Override public void onPageFinished(WebView view, String url) {
-                if (!syncing || destroyed) return;
-                try { CookieManager.getInstance().flush(); } catch (Exception ignored) {}
-                // 只有真正落在 accounts 的订单页才注入订单脚本。
-                // 不能再用 url.contains("accounts.epicgames.com")：/id/login 的地址里带着 redirect_uri 参数，
-                // 同样包含 accounts.epicgames.com，会在登录跳转页就提前请求订单接口，被挡成 403 报「没有权限读订单」。
-                Uri u = url == null ? null : Uri.parse(url);
-                String host = (u == null || u.getHost() == null) ? "" : u.getHost().toLowerCase(Locale.US);
-                String path = (u == null || u.getPath() == null) ? "" : u.getPath();
-                if (host.equals("accounts.epicgames.com") && path.startsWith("/account/")) {
-                    tvSyncInfo.setText("正在读取订单记录…");
-                    H.postDelayed(HistoryActivity.this::injectSyncJs, 700);
-                } else if (path.contains("/id/login")) {
-                    // 登录跳转页：SSO 会自动把页面带到 accounts.epicgames.com 的订单页，这里只等待，超时由 syncTimeout 兜底
-                    tvSyncInfo.setText("正在确认登录状态…");
-                }
-            }
-        });
         syncWeb = w;
     }
 
@@ -139,11 +111,11 @@ public class HistoryActivity extends Activity {
         syncWeb = null;
         if (old == null) return;
         pendingDestroySyncWeb = old;
-        try { old.stopLoading(); } catch (Exception ignored) {}
+        try { old.stopLoading(); } catch (Exception e) { Util.warn("HistoryActivity", e); }
         H.postDelayed(() -> {
             if (pendingDestroySyncWeb == old) {
                 pendingDestroySyncWeb = null;
-                try { old.destroy(); } catch (Exception ignored) {}
+                try { old.destroy(); } catch (Exception e) { Util.warn("HistoryActivity", e); }
             }
         }, 120);
     }
@@ -166,15 +138,13 @@ public class HistoryActivity extends Activity {
             try {
                 List<Game> l = EpicApi.fetchFreeGames(15000);
                 if (l != null && !l.isEmpty()) {
-                    // 只刷新电脑版，保留缓存里的安卓手游 / 其他限免条目
-                    List<Game> cached = Game.listFromJson(Prefs.getGamesJson(this));
-                    Prefs.setGamesJson(this, Game.listToJson(Game.merge(l, null, cached)));
+                    // 只刷新电脑版，合并时保留缓存里的安卓手游 / 其他限免条目
+                    Prefs.mergeAndSaveGames(this, l, null);
                     Prefs.setHistoryLiveAt(this, System.currentTimeMillis());
                     ok = true;
                     runOnUiThread(() -> { if (!destroyed) reloadData(); });
                 }
-            } catch (Exception ignored) {
-            } finally {
+            } catch (Exception e) { Util.warn("HistoryActivity", e); } finally {
                 final boolean success = ok;
                 runOnUiThread(() -> {
                     liveRefreshing = false;
@@ -277,89 +247,36 @@ public class HistoryActivity extends Activity {
             return;
         }
         syncing = true;
-        syncStartAt = System.currentTimeMillis();
         btnSync.setEnabled(false);
         tvSyncInfo.setText("正在同步 Epic 库… 正在打开账号订单页");
         try {
             ensureSyncWeb();
-            syncWeb.loadUrl(LibrarySync.SYNC_URL);
-        } catch (Exception e) { syncFailed("打不开账号页面：" + e.getMessage()); return; }
-        H.removeCallbacks(syncTick);
-        H.postDelayed(syncTick, 1500);
-        H.removeCallbacks(syncTimeout);
-        H.postDelayed(syncTimeout, SYNC_TIMEOUT_MS);
-    }
-
-    private final Runnable syncTimeout = new Runnable() {
-        @Override public void run() {
-            if (!syncing) return;
-            String u = "";
-            try { if (syncWeb != null) u = syncWeb.getUrl(); } catch (Exception ignored) {}
-            if (u != null && u.contains("/id/login")) syncFailed("登录已过期，请回主页重新登录 Epic 后再同步");
-            else syncFailed("同步超时，请确认网络正常、Epic 能打开后再试");
-        }
-    };
-
-    private void injectSyncJs() {
-        if (!syncing || destroyed || syncWeb == null) return;
-        syncWeb.evaluateJavascript(LibrarySync.SYNC_JS, null);
-    }
-
-    private final Runnable syncTick = new Runnable() {
-        @Override public void run() {
-            if (!syncing || destroyed || syncWeb == null) return;
-            // 页面还在登录跳转：等到超时兜底即可，这里只轮询 __efSync
-            syncWeb.evaluateJavascript(
-                    "(function(){try{return window.__efSync?JSON.stringify(window.__efSync):null}catch(e){return null}})()",
-                    value -> {
-                        if (!syncing || destroyed) return;
-                        String inner = decodeJsString(value);
-                        if (inner != null) {
-                            try {
-                                JSONObject o = new JSONObject(inner);
-                                if (o.optBoolean("done", false)) {
-                                    String err = o.optString("err", "");
-                                    if (err.length() > 0) {
-                                        syncFailed(err);
-                                    } else {
-                                        JSONArray t = o.optJSONArray("titles");
-                                        Set<String> set = new LinkedHashSet<>();
-                                        if (t != null) for (int i = 0; i < t.length(); i++) {
-                                            String s = t.optString(i, "").trim();
-                                            if (s.length() > 0) set.add(s);
-                                        }
-                                        StringBuilder sb = new StringBuilder();
-                                        for (String s : set) {
-                                            if (sb.length() > 0) sb.append('\n');
-                                            sb.append(s);
-                                        }
-                                        Prefs.setOwnedTitles(HistoryActivity.this, sb.toString(), set.size());
-                                        Prefs.log(HistoryActivity.this, "已同步 Epic 库：订单记录 " + set.size() + " 条（" + o.optInt("pages", 0) + " 页）");
-                                        syncDone(set.size());
-                                    }
-                                    return;
-                                } else {
-                                    int pages = o.optInt("pages", 0), cnt = o.optInt("count", 0);
-                                    tvSyncInfo.setText("正在读取订单记录… 第 " + Math.max(1, pages) + " 页，已读到 " + cnt + " 条");
-                                }
-                            } catch (Exception ignored) {}
-                        }
-                        H.postDelayed(syncTick, 900);
-                    });
-        }
-    };
-
-    /** evaluateJavascript 返回的是「JSON 字符串字面量」（带转义引号），解回普通字符串。 */
-    private static String decodeJsString(String value) {
-        if (value == null || value.equals("null") || value.length() == 0) return null;
-        try { return new JSONArray("[" + value + "]").getString(0); }
-        catch (Exception e) { return null; }
+            final LibrarySync s = new LibrarySync(this, syncWeb);
+            sync = s;
+            s.setTimeoutMs(SYNC_TIMEOUT_MS);
+            s.setProgressListener((pages, count) -> {
+                if (syncing && !destroyed) {
+                    tvSyncInfo.setText("正在读取订单记录… 第 " + Math.max(1, pages) + " 页，已读到 " + count + " 条");
+                }
+            });
+            s.start(null, (ok, count, matched, err) -> {
+                if (sync == s) sync = null;
+                if (destroyed) return;
+                if (ok) {
+                    Prefs.log(this, "已同步 Epic 库：订单记录 " + count + " 条");
+                    syncDone(count);
+                } else {
+                    String msg = err == null ? "同步失败" : err;
+                    if (msg.contains("登录已过期")) msg = "登录已过期，请回主页重新登录 Epic 后再同步";
+                    else if (msg.contains("同步超时")) msg = "同步超时，请确认网络正常、Epic 能打开后再试";
+                    syncFailed(msg);
+                }
+            });
+        } catch (Exception e) { syncFailed("打不开账号页面：" + e.getMessage()); }
     }
 
     private void syncDone(int count) {
         syncing = false;
-        H.removeCallbacks(syncTick);
-        H.removeCallbacks(syncTimeout);
         btnSync.setEnabled(true);
         recycleSyncWeb();
         reloadData();
@@ -368,9 +285,11 @@ public class HistoryActivity extends Activity {
 
     private void syncFailed(String msg) {
         syncing = false;
-        H.removeCallbacks(syncTick);
-        H.removeCallbacks(syncTimeout);
         btnSync.setEnabled(true);
+        if (sync != null) {
+            try { sync.cancel(); } catch (Exception e) { Util.warn("HistoryActivity", e); }
+            sync = null;
+        }
         recycleSyncWeb();
         tvSyncInfo.setText("同步失败：" + msg + "（已有数据不变）");
         toast("同步失败：" + msg);
@@ -378,7 +297,7 @@ public class HistoryActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        try { if (syncWeb != null) syncWeb.onResume(); } catch (Exception ignored) {}
+        try { if (syncWeb != null) syncWeb.onResume(); } catch (Exception e) { Util.warn("HistoryActivity", e); }
         // 领完/同步完回到历史页时刷新本地列表（读取最新领取记录和已同步的 Epic 订单库）；
         // 实时免费列表仍按固定 6 小时刷新，不每次打开都请求网络
         if (firstResume) firstResume = false;
@@ -392,13 +311,21 @@ public class HistoryActivity extends Activity {
         finish();
     }
 
+    private void handleBack() {
+        finish();
+    }
+
     @Override protected void onDestroy() {
         destroyed = true;
         syncing = false;
+        if (sync != null) {
+            try { sync.cancel(); } catch (Exception e) { Util.warn("HistoryActivity", e); }
+            sync = null;
+        }
         H.removeCallbacksAndMessages(null);
-        try { if (syncWeb != null) { syncWeb.stopLoading(); syncWeb.destroy(); } } catch (Exception ignored) {}
+        try { if (syncWeb != null) { syncWeb.stopLoading(); syncWeb.destroy(); } } catch (Exception e) { Util.warn("HistoryActivity", e); }
         syncWeb = null;
-        try { if (pendingDestroySyncWeb != null) pendingDestroySyncWeb.destroy(); } catch (Exception ignored) {}
+        try { if (pendingDestroySyncWeb != null) pendingDestroySyncWeb.destroy(); } catch (Exception e) { Util.warn("HistoryActivity", e); }
         pendingDestroySyncWeb = null;
         super.onDestroy();
     }

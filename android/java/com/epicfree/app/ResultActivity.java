@@ -40,7 +40,7 @@ public class ResultActivity extends Activity {
             raw = Prefs.getLastResult(this);
         }
         JSONObject root = null;
-        try { root = new JSONObject(raw); } catch (Exception ignored) {}
+        try { root = new JSONObject(raw); } catch (Exception e) { Util.warn("ResultActivity", e); }
         if (root == null || root.optJSONArray("items") == null) {
             tvMeta.setText("还没有领取记录。完成一次领取后，通知点开会显示详细结果。");
             return;
@@ -50,7 +50,7 @@ public class ResultActivity extends Activity {
         JSONObject first = oldItems != null && oldItems.length() > 0 ? oldItems.optJSONObject(0) : null;
         if (first != null && !first.has("image")) {
             Results.save(this, root.optString("summary", ""), root.optString("sync", ""), null);
-            try { root = new JSONObject(Prefs.getLastResult(this)); } catch (Exception ignored) {}
+            try { root = new JSONObject(Prefs.getLastResult(this)); } catch (Exception e) { Util.warn("ResultActivity", e); }
         }
         long time = root.optLong("time", 0);
         String summary = root.optString("summary", "");
@@ -142,7 +142,7 @@ public class ResultActivity extends Activity {
         texts.addView(tvTitle);
 
         TextView tvReason = new TextView(this);
-        String prefix = "notrun".equals(st) ? "未尝试：" : "未领取原因：";
+        String prefix = "notrun".equals(st) ? "未尝试：" : ("pending".equals(st) ? "状态：" : "未领取原因：");
         tvReason.setText(owned ? (reason.length() == 0 ? "已领取" : reason) : prefix + (reason.length() == 0 ? "未知" : reason));
         tvReason.setTextColor(getColor(owned ? R.color.sub : R.color.orange));
         tvReason.setTextSize(12);
@@ -156,6 +156,7 @@ public class ResultActivity extends Activity {
         if ("existed".equals(st)) { label = "已入库"; color = R.color.green; }
         else if ("claimed".equals(st)) { label = "已领取"; color = R.color.green; }
         else if ("skipped".equals(st)) { label = "已跳过"; color = R.color.orange; }
+        else if ("pending".equals(st)) { label = "待确认"; color = R.color.orange; }
         else if ("notrun".equals(st)) { label = "未尝试"; color = R.color.orange; }
         else if ("failed".equals(st)) { label = "未完成"; color = R.color.red; }
         else { label = "未领取"; color = R.color.red; }

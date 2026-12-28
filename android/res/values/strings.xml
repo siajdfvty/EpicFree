@@ -1,4 +1,87 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Epic喜加一</string>
+    <string name="activity_claim_text_1">自动领取</string>
+    <string name="activity_claim_text_2">准备中…</string>
+    <string name="activity_claim_text_3">浏览器界面（自动操作中；点「手动接管」后可直接在这里手动点击）</string>
+    <string name="activity_claim_text_4">手动接管</string>
+    <string name="activity_claim_text_5">刷新页面</string>
+    <string name="activity_claim_text_6">去商店手动</string>
+    <string name="activity_claim_text_7">停止</string>
+    <string name="activity_history_text_1">历史限免</string>
+    <string name="activity_history_text_2">同步我的 Epic 库</string>
+    <string name="activity_history_text_3">返回</string>
+    <string name="activity_history_text_4">全部</string>
+    <string name="activity_history_text_5">没接住</string>
+    <string name="activity_history_text_6">已入库</string>
+    <string name="activity_main_text_1">Epic 喜加一</string>
+    <string name="activity_main_text_2">自动领取 Epic 每周免费游戏（喜加一）</string>
+    <string name="activity_main_text_3">账号状态</string>
+    <string name="activity_main_text_4">未登录</string>
+    <string name="activity_main_text_5">自动领取</string>
+    <string name="activity_main_text_6">自动领取未开启</string>
+    <string name="activity_main_text_7">电池优化：检测中…</string>
+    <string name="activity_main_text_8">自启动：检测中…</string>
+    <string name="activity_main_text_9">上次运行：还没有运行记录</string>
+    <string name="activity_main_text_10">一键领取本期免费游戏</string>
+    <string name="activity_main_text_11">登录 Epic / 打开商店</string>
+    <string name="activity_main_text_12">切换账号</string>
+    <string name="activity_main_text_13">退出登录</string>
+    <string name="activity_main_text_14">历史限免 · 看看我错过了哪些 →</string>
+    <string name="activity_main_text_15">本期免费内容</string>
+    <string name="activity_main_text_16">刷新</string>
+    <string name="activity_main_text_17">右侧按钮：蓝色「领取」/ 红色「不领取」互相切换，已入库显示绿色；没领到的下方会写明原因。点游戏行用应用内浏览器打开商店页，点「浏览器」按钮用系统浏览器打开。</string>
+    <string name="activity_main_text_18">电脑游戏（PC）</string>
+    <string name="activity_main_text_19">发行商限免（-100%%）</string>
+    <string name="activity_main_text_20">安卓手游</string>
+    <string name="activity_main_text_21">限时喜加一（其他限免礼包 / DLC）</string>
+    <string name="activity_main_text_22">运行日志</string>
+    <string name="activity_main_text_23">测试通知</string>
+    <string name="activity_main_text_24">清空</string>
+    <string name="activity_main_text_25">（暂无日志）</string>
+    <string name="activity_result_text_1">上一次领取结果</string>
+    <string name="activity_result_text_2">返回</string>
+    <string name="activity_web_text_1">Epic 登录 / 商店</string>
+    <string name="activity_web_text_2">加载中…</string>
+    <string name="activity_web_text_3">刷新</string>
+    <string name="activity_web_text_4">免费页</string>
+    <string name="activity_web_text_5">关闭</string>
+    <string name="item_game_text_1">领取</string>
+    <string name="item_game_text_2">浏览器</string>
+
+    <!-- 通知 -->
+    <string name="channel_progress">领取进度</string>
+    <string name="channel_result">领取结果</string>
+    <string name="notif_title_app">Epic 喜加一</string>
+    <string name="notif_detail_hint">点击查看领取结果和未领取原因</string>
+    <string name="notif_run_prefix">本次：</string>
+    <string name="notif_run_sep">；</string>
+    <string name="notif_run_title">Epic 喜加一：%1$s</string>
+    <string name="notif_run_unfinished">Epic 自动领取未完成</string>
+    <string name="notif_run_unfinished_hint">，点击查看领取结果和未领取原因</string>
+    <string name="notif_action_title">Epic 自动领取需要你操作</string>
+    <string name="notif_new_games_title">Epic 喜加一 · 有新免费游戏</string>
+    <string name="notif_new_games_body">%1$s 现在可以领取，点开 App 一键领取</string>
+    <string name="notif_default_game">免费游戏</string>
+
+    <!-- 账号切换 / 清除对话框 -->
+    <string name="acct_delete_desc">清除账号「%1$s」</string>
+    <string name="acct_login_other">＋ 登录其他账号（新账号）</string>
+    <string name="acct_clear_all_cookies">清除全部登录 Cookie</string>
+    <string name="acct_switch_title">切换 Epic 账号</string>
+    <string name="acct_already_current">当前已经是「%1$s」</string>
+    <string name="acct_switch_confirm_title">切换到「%1$s」</string>
+    <string name="acct_switch_confirm_msg">会先保存当前账号的登录快照，清掉当前 Cookie 后尝试用「%1$s」上次保存的登录状态自动登录；\n如果显示「自动登录未生效（会话已过期）」，请在打开的 Epic 登录页手动登录「%1$s」。\n\n领取记录按账号分开保存，切换后互不影响。</string>
+    <string name="acct_cancel">取消</string>
+    <string name="acct_continue">继续</string>
+    <string name="acct_expired_need_relogin">「%1$s」的登录已过期，请重新登录一次</string>
+    <string name="acct_auto_login_trying">正在尝试自动登录「%1$s」…</string>
+    <string name="acct_confirm_delete_title">清除账号「%1$s」</string>
+    <string name="acct_confirm_delete_current">「%1$s」是当前账号。\n\n清除后会删除该账号在本机的登录快照和领取记录，并退出登录、清空当前 Cookie。\n\nEpic 云端账号和已入库游戏不受影响。</string>
+    <string name="acct_confirm_delete_other">将删除「%1$s」在本机的登录快照和领取记录。\n\n不会影响 Epic 云端账号和已入库游戏。</string>
+    <string name="acct_delete">清除</string>
+    <string name="acct_deleted">已清除账号「%1$s」</string>
+    <string name="acct_clear_all_confirm_msg">将退出当前账号，清除 App 内所有 Epic 登录 Cookie 和登录快照，并清空已保存的账号列表及这些账号的本机记录。\n\n自动领取开关等设置会保留；之后「切换账号」里不再显示旧账号，需要重新登录 Epic。</string>
+    <string name="acct_clear_all_btn">全部清除</string>
+    <string name="acct_clear_all_done">已清除全部登录 Cookie</string>
 </resources>
